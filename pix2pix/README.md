@@ -1,17 +1,51 @@
 # Pix2Pix
 
-Draw a sketch, get a picture back. The model runs in the visitor's browser (onnxruntime-web, on the graphics card
-if the browser has WebGPU, on the processor if not). Nothing is uploaded and there is no server.
+Two ways to turn a drawing into a picture, both running in the visitor's browser with nothing uploaded.
 
-Open `pix2pix/index.html` from a web server.
+- **Draw anything (AI)**, `anything.html`. Draw roughly, type what it is, pick a style. A real image AI
+  (Stable Diffusion's SD-Turbo) makes the picture on the visitor's graphics card.
+- **Small model**, `index.html`. A small pix2pix-style network you train yourself. It can only draw the one kind of
+  thing it was trained on (cats, shoes, ...). There is no trained one yet, only a placeholder.
 
-## Status
+Open them from a web server (`pix2pix/anything.html`).
 
-The page works, but the only model in `models/` is a placeholder (`demo.onnx`). It is not trained, it just blurs
-your lines into colors. For real pictures you have to train a model, see below. Until then the page shows a
-yellow warning.
+## Draw anything (AI)
 
-## Files
+How it works: your drawing is encoded into the model's latent space, noise is added, and 2 or 3 denoising steps guided
+by the prompt turn it into a picture. "Stay close to my drawing" uses 2 steps, "Let it go further" uses 3. More freedom
+means a prettier picture that follows your lines less.
+
+What to expect:
+
+- It makes **illustrations** well (cartoon, pencil, watercolor, painting). With a "photo" style it follows the drawing
+  loosely or ignores it. A real fix is a ControlNet model, and none exists in a browser-ready form.
+- Colors in the drawing carry over, so painting a blue sky and green grass helps a lot.
+- A blank page works too, it is then just text-to-image.
+
+Needs:
+
+- A browser with **WebGPU** (recent Chrome or Edge) and a graphics card with a few GB of memory.
+- A **2.6 GB download**, once. The page loads the files from Hugging Face (`schmuell/sd-turbo-ort-web`) and keeps them
+  in the browser's Cache Storage. They are not in this repo. To host them yourself, copy that folder to your own server
+  and open the page with `?modelBase=https://your-server/path/` (the folder that contains `unet/`, `vae_decoder/`, ...).
+- The model's licence (Stability AI, **non-commercial**). Fine for a personal site, not for one that makes money.
+
+Files:
+
+- `anything.html`, `js/anything.js` - the page.
+- `js/sd-worker.js` - loads the four models and runs them in a web worker.
+- `js/sd-pipeline.mjs` - the pipeline as plain functions (no browser needed, so node can test it).
+- `js/clip.mjs` - the prompt tokenizer. `sd/tokenizer/` holds its vocabulary.
+- `js/fp16.mjs` - half-precision conversion for the VAE encoder.
+- `js/modelcache.mjs` - downloads with progress and saves to Cache Storage.
+- `js/sketchpad.mjs` - the drawing surface.
+
+## Small model
+
+The page works, but the only model in `models/` is a placeholder (`demo.onnx`). It is not trained, it just blurs your
+lines into colors. For real pictures you have to train a model, see below. Until then the page shows a yellow warning.
+
+### Files
 
 - `index.html`, `css/`, `js/app.js` - the page. Sketch canvas, undo, eraser, photo-to-sketch, save.
 - `js/worker.js` - runs the model in a web worker so drawing doesn't lag.
@@ -20,9 +54,8 @@ yellow warning.
 - `models/models.json` - the list of models in the menu.
 - `tools/train.py`, `tools/export_onnx.py` - training and export.
 - `tools/make_demo_model.py` - rebuilds the placeholder.
-- `test/` - see Tests.
 
-## Making a real model
+### Making a real model
 
 You need a GPU. A free Colab one is enough.
 
@@ -69,13 +102,23 @@ in -1..1. H and W must be multiples of 32. Any ONNX file with that shape works, 
 ## Tests
 
 ```sh
-node pix2pix/test/imageops.test.mjs     # pixel maths, no browser
-node pix2pix/test/browser.test.js       # the real page in chromium (needs playwright)
+node pix2pix/test/imageops.test.mjs        # pixel maths for the small model
+node pix2pix/test/clip.test.mjs            # prompt tokenizer, half floats, scheduler (vs Hugging Face / diffusers)
+node pix2pix/test/browser.test.js          # small-model page in chromium (needs playwright)
+node pix2pix/test/anything.browser.test.js # draw-anything page in chromium, AI worker stood in
 ```
 
-The browser test runs the processor path, since headless chromium has no WebGPU. The WebGPU path has not been
-tested here.
+Two more need the SD-Turbo files on disk, so they skip themselves unless you set `SD_DIR`. See the top of each file.
 
-`train.py` and `export_onnx.py` were run end to end here on a few steps of fake data (train, resume, export, load in
-the page), so the code path works. A real training run has not been done, so no real model exists yet and the
-picture quality is unknown. The VGG loss was not exercised, because its weights could not be downloaded here.
+- `sd.pipeline.test.mjs` runs the JavaScript pipeline on the real models (onnxruntime-node, CPU) and compares it with
+  the Python reference made by `tools/sd_reference.py`.
+- `sd.webgpu.test.js` runs the real page, worker and WebGPU backend in chromium, records the exact inputs, repeats them on
+  the CPU and compares the two pictures. Headless chromium's WebGPU is software emulation, so this takes many minutes.
+
+What has and hasn't been checked, honestly:
+
+- The tokenizer, scheduler and pipeline match the Python/diffusers reference on the real models.
+- The small-model page and the draw-anything page behave correctly in a browser (the latter with a stand-in worker).
+- The WebGPU run is on software-emulated WebGPU only. It has not been run on a real graphics card, so speed and
+  memory use there are unknown. Cards without 16-bit shader support (`shader-f16`) are the likeliest to struggle.
+- The small-model training run is only checked end to end on fake data, and the VGG loss was never exercised.

@@ -5,7 +5,7 @@
  *   -> { type: "run", id, input: Float32Array, w, h }
  *   <- { type: "result", id, output: Float32Array, ms }  |  { type: "error", id, message }
  */
-import * as ort from "../vendor/ort/ort.webgpu.min.mjs";
+import * as ort from "../vendor/ort/ort.all.min.mjs";
 
 const HERE = new URL(".", import.meta.url);
 ort.env.wasm.wasmPaths = {

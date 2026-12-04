@@ -1,0 +1,203 @@
+/* The "draw anything" page in a real browser, with the AI worker replaced by a stand-in.
+ * This checks the page: loading flow, prompt and style handling, drawing tools, errors.
+ * It does not check the AI itself (see sd.pipeline.test.mjs and sd.webgpu.test.js for that).
+ *
+ *   node pix2pix/test/anything.browser.test.js
+ */
+const { chromium } = (function () {
+  for (const name of ["playwright", "playwright-core", "/opt/node22/lib/node_modules/playwright"]) {
+    try { return require(name); } catch (err) { /* next */ }
+  }
+  console.error("playwright not found — install it with `npm i -D playwright`");
+  process.exit(2);
+})();
+const http = require("http");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const ROOT = path.resolve(__dirname, "..", "..");
+const OUT = fs.mkdtempSync(path.join(os.tmpdir(), "pix2pix-ai-test-"));
+const PORT = 8104;
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png" };
+let fails = 0;
+function check(name, cond, extra) {
+  console.log((cond ? "PASS " : "FAIL ") + name + (extra !== undefined ? "  " + extra : ""));
+  if (!cond) fails++;
+}
+const server = http.createServer((req, res) => {
+  const p = path.join(ROOT, decodeURIComponent(req.url.split("?")[0]));
+  if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { res.writeHead(404); res.end("not found"); return; }
+  res.writeHead(200, { "content-type": TYPES[path.extname(p)] || "application/octet-stream" });
+  fs.createReadStream(p).pipe(res);
+});
+
+// A stand-in for js/sd-worker.js. It answers like the real one and records what it was sent.
+function installFakeWorker(failLoadWith) {
+  window.__sent = [];
+  window.Worker = class FakeWorker {
+    constructor() { this.onmessage = null; }
+    emit(data) { setTimeout(() => this.onmessage && this.onmessage({ data }), 0); }
+    postMessage(m) {
+      window.__sent.push({ type: m.type, prompt: m.prompt, keep: m.keep, seed: m.seed, base: m.base, sketchLen: m.sketch && m.sketch.length, sketchHead: m.sketch && Array.from(m.sketch.slice(0, 3)) });
+      if (m.type === "load") {
+        if (failLoadWith) { this.emit({ type: "error", code: failLoadWith, message: "no gpu here" }); return; }
+        for (const [file, size] of [["text_encoder", 681393168], ["vae_encoder", 68430468], ["vae_decoder", 99094314], ["unet", 1733430199]]) this.emit({ type: "progress", file, got: size, total: size });
+        this.emit({ type: "phase", text: "Starting unet on the graphics card..." });
+        this.emit({ type: "ready", f16: true });
+      } else if (m.type === "run") {
+        for (let k = 1; k <= 3; k++) this.emit({ type: "step", id: m.id, k, n: 3 });
+        const n = 512 * 512, px = new Uint8ClampedArray(4 * n);
+        for (let i = 0; i < n; i++) {   // a recognisable "result": the sketch, inverted
+          for (let c = 0; c < 3; c++) px[i * 4 + c] = 255 - Math.round((m.sketch[c * n + i] + 1) * 127.5);
+          px[i * 4 + 3] = 255;
+        }
+        this.emit({ type: "result", id: m.id, rgba: px, ms: 1234 });
+      }
+    }
+  };
+  if (!navigator.gpu) Object.defineProperty(navigator, "gpu", { value: {}, configurable: true });
+}
+
+const stats = (page, id) => page.evaluate((id) => {
+  const c = document.getElementById(id), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  let nonWhite = 0, red = 0, sum = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i] < 250 || d[i + 1] < 250 || d[i + 2] < 250) nonWhite++;
+    if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) red++;
+    sum = (sum * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7) >>> 0;
+  }
+  return { nonWhite, red, sum };
+}, id);
+const sent = (page) => page.evaluate(() => window.__sent);
+const runs = (page) => page.evaluate(() => +document.body.dataset.runs || 0);
+const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.dataset.runs || 0) >= n, n, { timeout: 10000 });
+
+(async () => {
+  await new Promise((r) => server.listen(PORT, r));
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 2600 }, acceptDownloads: true });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error" && !/ERR_TUNNEL_CONNECTION_FAILED|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED/.test(m.text())) errors.push(m.text()); });
+  await page.addInitScript(installFakeWorker, null);
+  await page.goto(`http://localhost:${PORT}/pix2pix/anything.html`);
+
+  check("nothing is downloaded until you ask", (await sent(page)).length === 0);
+  check("Make it is disabled before the AI is loaded", await page.isDisabled("#b-gen"));
+  check("the load button says it's a one-time 2.6 GB download", /2\.6 GB/.test(await page.textContent("#b-load")));
+
+  await page.click("#b-load");
+  await page.waitForFunction(() => document.body.dataset.state === "ready");
+  const load = (await sent(page)).find((m) => m.type === "load");
+  check("loading asks the worker for the model folder", !!load && /huggingface\.co\/.+\/resolve\/main\/$/.test(load.base), load && load.base);
+  check("the load box goes away when ready", !(await page.isVisible("#loadBox")));
+  check("Make it is enabled once ready", await page.isEnabled("#b-gen"));
+
+  // an empty prompt is refused politely
+  await page.click("#b-gen");
+  check("no prompt -> asks for one, sends nothing", /Type what you drew/.test(await page.textContent("#status")) && (await sent(page)).filter((m) => m.type === "run").length === 0);
+
+  // draw a red line
+  const box = await page.locator("#sketch").boundingBox();
+  const at = (fx, fy) => [box.x + box.width * fx, box.y + box.height * fy];
+  await page.evaluate(() => { const c = document.getElementById("color"); c.value = "#ff0000"; c.dispatchEvent(new Event("input")); });
+  await page.mouse.move(...at(0.2, 0.5)); await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(...at(0.2 + 0.06 * i, 0.5));
+  await page.mouse.up();
+  const s1 = await stats(page, "sketch");
+  check("drawing in the chosen color works", s1.red > 500, "red pixels=" + s1.red);
+
+  // generate
+  await page.fill("#prompt", "a red snake");
+  await page.click("#b-gen");
+  await waitRuns(page, 1);
+  let run = (await sent(page)).filter((m) => m.type === "run").pop();
+  check("the prompt goes out with the style added", run.prompt === "a red snake, cartoon, flat colors, bold outline", run.prompt);
+  check("sketch goes out as 3 x 512 x 512 floats", run.sketchLen === 3 * 512 * 512);
+  check("default freedom is 3 steps", run.keep === 3);
+  check("the result is drawn on the right", (await stats(page, "result")).nonWhite > 1000);
+  check("status reports the time", /1\.2 seconds/.test(await page.textContent("#status")));
+  check("Save and Try again are enabled after a result", (await page.isEnabled("#b-save")) && (await page.isEnabled("#b-again")));
+
+  // try again: new seed, same prompt
+  const seed1 = run.seed;
+  await page.click("#b-again");
+  await waitRuns(page, 2);
+  run = (await sent(page)).filter((m) => m.type === "run").pop();
+  check("Try again uses a different seed", run.seed !== seed1);
+
+  // style + freedom
+  await page.selectOption("#style", "Pixel art");
+  await page.selectOption("#freedom", "2");
+  await page.click("#b-gen");
+  await waitRuns(page, 3);
+  run = (await sent(page)).filter((m) => m.type === "run").pop();
+  check("changing style changes the prompt suffix", /^a red snake, pixel art/.test(run.prompt), run.prompt);
+  check("'stay close' sends 2 steps", run.keep === 2);
+  check("Make it keeps the same seed (same picture for same inputs)", run.seed === (await sent(page)).filter((m) => m.type === "run").slice(-2)[0].seed);
+
+  // pressing Enter in the prompt box also generates
+  await page.focus("#prompt"); await page.keyboard.press("Enter");
+  await waitRuns(page, 4);
+  check("Enter in the prompt box makes a picture", (await runs(page)) === 4);
+
+  // tools
+  await page.click("#t-eraser");
+  await page.mouse.move(...at(0.2, 0.5)); await page.mouse.down(); await page.mouse.move(...at(0.8, 0.5)); await page.mouse.up();
+  check("the eraser removes the line", (await stats(page, "sketch")).red < s1.red / 4);
+  await page.click("#b-undo");
+  check("undo brings it back", (await stats(page, "sketch")).red > s1.red / 2);
+  await page.click("#b-redo");
+  await page.click("#b-clear");
+  check("clear empties the page", (await stats(page, "sketch")).nonWhite === 0);
+  await page.click("#b-undo");
+
+  // blank page is allowed (acts as text-to-image)
+  await page.click("#b-clear");
+  const before = (await sent(page)).filter((m) => m.type === "run").length;
+  await page.click("#b-gen"); await waitRuns(page, 5);
+  const blankRun = (await sent(page)).filter((m) => m.type === "run").pop();
+  check("a blank page still works, sent as plain white", (await sent(page)).filter((m) => m.type === "run").length === before + 1 && blankRun.sketchHead.every((v) => Math.abs(v - 1) < 1e-6));
+
+  // auto mode
+  await page.check("#auto");
+  const n0 = await runs(page);
+  await page.mouse.move(...at(0.3, 0.3)); await page.mouse.down(); await page.mouse.move(...at(0.5, 0.35)); await page.mouse.up();
+  check("auto: nothing happens immediately after the stroke", (await runs(page)) === n0);
+  await waitRuns(page, n0 + 1);
+  check("auto: it makes a picture after a pause", (await runs(page)) === n0 + 1);
+  await page.uncheck("#auto");
+
+  // photo
+  const png = await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 300; c.height = 200; const x = c.getContext("2d"); x.fillStyle = "#2060c0"; x.fillRect(0, 0, 300, 200); return c.toDataURL("image/png").split(",")[1]; });
+  const photo = path.join(OUT, "photo.png");
+  fs.writeFileSync(photo, Buffer.from(png, "base64"));
+  await page.setInputFiles("#photo", photo);
+  await page.waitForFunction(() => /Picture loaded/.test(document.getElementById("status").textContent));
+  check("a picture can be loaded onto the page", (await stats(page, "sketch")).nonWhite > 200000);
+
+  // save
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#b-save")]);
+  const f = path.join(OUT, "saved.png"); await dl.saveAs(f);
+  check("Save downloads a PNG", fs.readFileSync(f).subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])), dl.suggestedFilename());
+  await page.screenshot({ path: path.join(OUT, "page.png"), fullPage: true });
+
+  // no WebGPU -> a clear message, not a broken page
+  const page2 = await ctx.newPage();
+  await page2.addInitScript(installFakeWorker, "no-webgpu");
+  await page2.goto(`http://localhost:${PORT}/pix2pix/anything.html`);
+  await page2.click("#b-load");
+  await page2.waitForFunction(() => !document.getElementById("nogpu").hidden);
+  check("no WebGPU -> shows the 'this browser can't run it' notice", /can't run it/.test(await page2.textContent("#nogpu")) && !(await page2.isVisible("#loadBox")));
+
+  // the tabs link the two pages
+  check("tabs link to the small model page", await page.locator('a.nav-link[href="index.html"]').count() === 1);
+  check("no console errors or exceptions", errors.length === 0, errors.slice(0, 3).join(" | "));
+  console.log("\nscreenshots in " + OUT);
+  await browser.close();
+  server.close();
+  console.log(fails ? `${fails} failed` : "all passed");
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.error(e); server.close(); process.exit(1); });

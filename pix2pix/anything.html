@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- Required meta tags -->
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <!-- Bootstrap CSS -->
+    <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.3.1/css/bootstrap.min.css" integrity="sha384-ggOyR0iXCbMQv3Xipma34MD+dH/1fQ784/j6cY/iJTQUOhcWr7x9JvoRxT2MZw1T" crossorigin="anonymous">
+    <link rel="stylesheet" href="../styles.css">
+    <link rel="stylesheet" href="css/pix2pix.css">
+    <title>Pix2Pix - draw anything</title>
+  </head>
+  <body>
+    <!--navar-->
+    <nav class="navbar  navbar-expand-lg  navbar-dark sticky-top "  >
+      <a class="navbar-brand" href="../index.html">
+        <img width="30" height="30" src="../images/navbarlogo3.png" class="d-inline-block align-top" alt=""> Gaming History
+      </a>
+      <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbarSupportedContent" aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="navbarSupportedContent">
+        <ul class="navbar-nav mr-auto">
+          <li class="nav-item"><a class="nav-link" href="../index.html">Home</a></li>
+          <li class="nav-item"><a class="nav-link" href="../gaminghistory.html">Game Backstories</a></li>
+          <li class="nav-item"><a class="nav-link" href="../quiztetris.html">Quizzes</a></li>
+          <li class="nav-item"><a class="nav-link" href="../app/index.html">Arcade</a></li>
+          <li class="nav-item"><a class="nav-link" href="../studio/index.html">Loop Lab</a></li>
+          <li class="nav-item"><a class="nav-link" href="../dj/index.html">Autopilot DJ</a></li>
+          <li class="nav-item active"><a class="nav-link" href="anything.html">Pix2Pix <span class="sr-only">(current)</span></a></li>
+        </ul>
+      </div>
+    </nav>
+    <br>
+
+    <div class="container">
+      <ul class="nav nav-tabs">
+        <li class="nav-item"><a class="nav-link active" href="anything.html">Draw anything (AI)</a></li>
+        <li class="nav-item"><a class="nav-link" href="index.html">Small model</a></li>
+      </ul>
+      <br>
+      <h1>Draw anything</h1>
+      <p>Draw a rough picture, say what it is, and the AI turns it into a finished picture. It runs on your own graphics card, nothing is sent anywhere.</p>
+
+      <div class="alert alert-danger" id="nogpu" hidden>
+        This browser can't run it. You need a recent Chrome or Edge on a computer with a graphics card (WebGPU).
+      </div>
+
+      <div class="card" id="loadBox">
+        <div class="card-body">
+          <p class="mb-2">The AI has to be loaded first. It is a big file (2.6 GB), but your browser keeps it, so you only wait the first time.</p>
+          <button id="b-load" class="btn btn-primary btn-sm">Load the AI</button>
+          <div class="progress mt-3" id="progWrap" hidden>
+            <div class="progress-bar" id="prog" role="progressbar" style="width: 0%"></div>
+          </div>
+          <p class="text-muted mb-0 mt-2" id="loadStatus"></p>
+        </div>
+      </div>
+      <br>
+
+      <div class="row">
+        <div class="col-md-6">
+          <h5>Your drawing</h5>
+          <canvas id="sketch" width="512" height="512"></canvas>
+          <div class="btns">
+            <button id="t-pen" class="btn btn-sm btn-dark" aria-pressed="true">Pen</button>
+            <button id="t-eraser" class="btn btn-sm btn-outline-dark" aria-pressed="false">Eraser</button>
+            <button id="b-undo" class="btn btn-sm btn-outline-dark">Undo</button>
+            <button id="b-redo" class="btn btn-sm btn-outline-dark">Redo</button>
+            <button id="b-clear" class="btn btn-sm btn-outline-dark">Clear</button>
+            <input id="color" type="color" value="#000000" title="Pen color" aria-label="Pen color">
+          </div>
+        </div>
+        <div class="col-md-6">
+          <h5>What the AI made</h5>
+          <canvas id="result" width="512" height="512"></canvas>
+          <div class="btns">
+            <button id="b-gen" class="btn btn-sm btn-primary" disabled>Make it</button>
+            <button id="b-again" class="btn btn-sm btn-outline-dark" disabled>Try again</button>
+            <button id="b-save" class="btn btn-sm btn-outline-dark" disabled>Save</button>
+            <span id="busy" hidden></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row opts">
+        <div class="col-md-6">
+          <label for="prompt">What is it?</label>
+          <input id="prompt" type="text" class="form-control form-control-sm" maxlength="200" placeholder="a cat wearing a space helmet">
+        </div>
+        <div class="col-md-3">
+          <label for="style">Style</label>
+          <select id="style" class="custom-select custom-select-sm"></select>
+        </div>
+        <div class="col-md-3">
+          <label for="freedom">How much can it change?</label>
+          <select id="freedom" class="custom-select custom-select-sm">
+            <option value="2">Stay close to my drawing</option>
+            <option value="3" selected>Let it go further</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row opts">
+        <div class="col-md-3">
+          <label for="size">Brush size <output id="sizeOut">8</output></label>
+          <input id="size" type="range" class="form-control-range" min="2" max="40" value="8">
+        </div>
+        <div class="col-md-5">
+          <label for="photo">Or start from a picture</label>
+          <input id="photo" type="file" class="form-control-file" accept="image/*">
+        </div>
+        <div class="col-md-4">
+          <div class="custom-control custom-checkbox">
+            <input id="auto" type="checkbox" class="custom-control-input">
+            <label class="custom-control-label" for="auto">Make it when I stop drawing</label>
+          </div>
+        </div>
+      </div>
+
+      <p id="status" role="status" class="text-muted">Load the AI to start.</p>
+
+      <p class="text-muted small">
+        Tips: colors in your drawing carry over, so paint a blue sky and green grass. Cartoon, painting and pencil styles follow your
+        drawing best. The photo style only follows it loosely. Leave the page blank to just type a prompt.
+      </p>
+      <p class="text-muted small">
+        Pictures are made by <a href="https://huggingface.co/stabilityai/sd-turbo">SD-Turbo</a> from Stability AI, which is free for
+        non-commercial use only. The browser version of the model is
+        <a href="https://huggingface.co/schmuell/sd-turbo-ort-web">schmuell/sd-turbo-ort-web</a>.
+      </p>
+      <br>
+    </div>
+
+    <script type="module" src="js/anything.js"></script>
+    <!-- Optional JavaScript -->
+    <script src="https://code.jquery.com/jquery-3.3.1.slim.min.js" integrity="sha384-q8i/X+965DzO0rT7abK41JStQIAqVgRVzpbzo5smXKp4YfRvH+8abtTE1Pi6jizo" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.14.7/umd/popper.min.js" integrity="sha384-UO2eT0CpHqdSJQ6hJty5KVphtPhzWj9WO1clHTMGa3JDZwrnQq4sF86dIHNDz0W1" crossorigin="anonymous"></script>
+    <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.3.1/js/bootstrap.min.js" integrity="sha384-JjSmVgyd0p3pXB1rRibZUAYoIIy6OrQ6VrjIEaFf/nJGzIxFDsf4x0xIM+B07jRM" crossorigin="anonymous"></script>
+  </body>
+</html>

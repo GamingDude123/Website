@@ -46,6 +46,12 @@ const runs = (page) => page.evaluate(() => +document.body.dataset.runs || 0);
 async function waitRuns(page, n, ms = 20000) {
   await page.waitForFunction((n) => (+document.body.dataset.runs || 0) >= n, n, { timeout: ms });
 }
+// read the counter BEFORE the action, or a fast run can finish before we look and we wait for one that never comes
+async function afterRun(page, action) {
+  const n = await runs(page);
+  await action();
+  await waitRuns(page, n + 1);
+}
 
 (async () => {
   await new Promise((r) => server.listen(PORT, r));
@@ -88,15 +94,11 @@ async function waitRuns(page, n, ms = 20000) {
   check("Vary gives a different picture for the same sketch", after !== before);
 
   // variation 0 -> deterministic
-  await page.evaluate(() => { const n = document.getElementById("noise"); n.value = 0; n.dispatchEvent(new Event("input")); });
-  await waitRuns(page, (await runs(page)) + 1);
+  await afterRun(page, () => page.evaluate(() => { const n = document.getElementById("noise"); n.value = 0; n.dispatchEvent(new Event("input")); }));
   const d1 = (await canvasStats(page, "result")).sum;
-  const n1 = await runs(page);
-  await page.click("#b-vary");
-  await waitRuns(page, n1 + 1);
+  await afterRun(page, () => page.click("#b-vary"));
   check("with variation at 0, Vary changes nothing", (await canvasStats(page, "result")).sum === d1);
-  await page.evaluate(() => { const n = document.getElementById("noise"); n.value = 0.5; n.dispatchEvent(new Event("input")); });
-  await waitRuns(page, (await runs(page)) + 1);
+  await afterRun(page, () => page.evaluate(() => { const n = document.getElementById("noise"); n.value = 0.5; n.dispatchEvent(new Event("input")); }));
 
   // undo / redo / clear
   const withInk = (await canvasStats(page, "sketch")).sum;
@@ -108,8 +110,7 @@ async function waitRuns(page, n, ms = 20000) {
   check("clear empties the page", (await canvasStats(page, "sketch")).nonWhite === 0);
   await page.waitForFunction(() => /Draw something/.test(document.getElementById("status").textContent));
   check("an empty page blanks the result instead of generating", (await canvasStats(page, "result")).nonWhite === 0);
-  await page.click("#b-undo");
-  await waitRuns(page, (await runs(page)) + 1);
+  await afterRun(page, () => page.click("#b-undo"));
 
   // eraser
   await page.click("#t-eraser");
@@ -127,9 +128,7 @@ async function waitRuns(page, n, ms = 20000) {
   });
   const photoPath = path.join(OUT, "photo.png");
   fs.writeFileSync(photoPath, Buffer.from(png, "base64"));
-  const n2 = await runs(page);
-  await page.setInputFiles("#photo", photoPath);
-  await waitRuns(page, n2 + 1);
+  await afterRun(page, () => page.setInputFiles("#photo", photoPath));
   const ps = await canvasStats(page, "sketch");
   check("a photo becomes a line drawing (thin ring, mostly paper)", ps.nonWhite > 300 && ps.nonWhite < 12000, "ink pixels=" + ps.nonWhite);
 
