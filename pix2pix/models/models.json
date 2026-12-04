@@ -1,0 +1,14 @@
+{
+  "models": [
+    {
+      "id": "demo",
+      "name": "Placeholder (not trained)",
+      "file": "demo.onnx",
+      "sizes": [
+        256
+      ],
+      "trained": false,
+      "description": "This is a placeholder, not a real model. It just blurs your lines into colors so the page can be tested. A real one has to be trained first (see README.md)."
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- Required meta tags -->
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <!-- Bootstrap CSS -->
+    <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.3.1/css/bootstrap.min.css" integrity="sha384-ggOyR0iXCbMQv3Xipma34MD+dH/1fQ784/j6cY/iJTQUOhcWr7x9JvoRxT2MZw1T" crossorigin="anonymous">
+    <link rel="stylesheet" href="../styles.css">
+    <link rel="stylesheet" href="css/pix2pix.css">
+    <title>Pix2Pix</title>
+  </head>
+  <body>
+    <!--navar-->
+    <nav class="navbar  navbar-expand-lg  navbar-dark sticky-top "  >
+      <a class="navbar-brand" href="../index.html">
+        <img width="30" height="30" src="../images/navbarlogo3.png" class="d-inline-block align-top" alt=""> Gaming History
+      </a>
+      <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbarSupportedContent" aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="navbarSupportedContent">
+        <ul class="navbar-nav mr-auto">
+          <li class="nav-item"><a class="nav-link" href="../index.html">Home</a></li>
+          <li class="nav-item"><a class="nav-link" href="../gaminghistory.html">Game Backstories</a></li>
+          <li class="nav-item"><a class="nav-link" href="../quiztetris.html">Quizzes</a></li>
+          <li class="nav-item"><a class="nav-link" href="../app/index.html">Arcade</a></li>
+          <li class="nav-item"><a class="nav-link" href="../studio/index.html">Loop Lab</a></li>
+          <li class="nav-item"><a class="nav-link" href="../dj/index.html">Autopilot DJ</a></li>
+          <li class="nav-item active"><a class="nav-link" href="index.html">Pix2Pix <span class="sr-only">(current)</span></a></li>
+        </ul>
+        <span class="navbar-text" id="backend">loading</span>
+      </div>
+    </nav>
+    <br>
+
+    <div class="container">
+      <h1>Pix2Pix</h1>
+      <p>Draw on the left and a picture shows up on the right. It all runs in your browser.</p>
+
+      <div class="alert alert-warning" id="banner" hidden></div>
+
+      <div class="row">
+        <div class="col-md-6">
+          <h5>Sketch</h5>
+          <canvas id="sketch" width="256" height="256"></canvas>
+          <div class="btns">
+            <button id="t-pen" class="btn btn-sm btn-dark" aria-pressed="true">Pen</button>
+            <button id="t-eraser" class="btn btn-sm btn-outline-dark" aria-pressed="false">Eraser</button>
+            <button id="b-undo" class="btn btn-sm btn-outline-dark">Undo</button>
+            <button id="b-redo" class="btn btn-sm btn-outline-dark">Redo</button>
+            <button id="b-clear" class="btn btn-sm btn-outline-dark">Clear</button>
+          </div>
+        </div>
+        <div class="col-md-6">
+          <h5>Result</h5>
+          <canvas id="result" width="256" height="256"></canvas>
+          <div class="btns">
+            <button id="b-gen" class="btn btn-sm btn-primary" hidden>Generate</button>
+            <button id="b-vary" class="btn btn-sm btn-outline-dark">Try again</button>
+            <button id="b-save" class="btn btn-sm btn-outline-dark">Save</button>
+            <span id="busy" hidden>working...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row opts">
+        <div class="col-md-3">
+          <label for="size">Brush size <output id="sizeOut">4</output></label>
+          <input id="size" type="range" class="form-control-range" min="1" max="24" value="4">
+        </div>
+        <div class="col-md-3">
+          <label for="noise">Randomness <output id="noiseOut">0.50</output></label>
+          <input id="noise" type="range" class="form-control-range" min="0" max="1" step="0.05" value="0.5">
+        </div>
+        <div class="col-md-3">
+          <label for="model">Model</label>
+          <select id="model" class="custom-select custom-select-sm"></select>
+        </div>
+        <div class="col-md-3">
+          <label for="engine">Run on</label>
+          <select id="engine" class="custom-select custom-select-sm">
+            <option value="auto">Auto</option>
+            <option value="webgpu">Graphics card</option>
+            <option value="wasm">Processor</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row opts">
+        <div class="col-md-3">
+          <div class="custom-control custom-checkbox">
+            <input id="live" type="checkbox" class="custom-control-input" checked>
+            <label class="custom-control-label" for="live">Update while drawing</label>
+          </div>
+        </div>
+        <div class="col-md-5">
+          <label for="photo">Or start from a photo</label>
+          <input id="photo" type="file" class="form-control-file" accept="image/*">
+        </div>
+        <div class="col-md-4">
+          <label for="edges">How many lines to keep from the photo</label>
+          <input id="edges" type="range" class="form-control-range" min="0" max="1" step="0.05" value="0.5">
+        </div>
+      </div>
+
+      <p id="status" role="status" class="text-muted">Starting up.</p>
+      <br>
+    </div>
+
+    <script type="module" src="js/app.js"></script>
+    <!-- Optional JavaScript -->
+    <script src="https://code.jquery.com/jquery-3.3.1.slim.min.js" integrity="sha384-q8i/X+965DzO0rT7abK41JStQIAqVgRVzpbzo5smXKp4YfRvH+8abtTE1Pi6jizo" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.14.7/umd/popper.min.js" integrity="sha384-UO2eT0CpHqdSJQ6hJty5KVphtPhzWj9WO1clHTMGa3JDZwrnQq4sF86dIHNDz0W1" crossorigin="anonymous"></script>
+    <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.3.1/js/bootstrap.min.js" integrity="sha384-JjSmVgyd0p3pXB1rRibZUAYoIIy6OrQ6VrjIEaFf/nJGzIxFDsf4x0xIM+B07jRM" crossorigin="anonymous"></script>
+  </body>
+</html>
