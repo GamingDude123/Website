@@ -56,7 +56,8 @@ function installFakeWorker(failLoadWith) {
       }
     }
   };
-  if (!navigator.gpu) Object.defineProperty(navigator, "gpu", { value: {}, configurable: true });
+  // a graphics card with 16-bit shaders, unless the test already installed its own
+  if (!window.__fakeGpu) Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => ({ features: new Set(["shader-f16"]) }) }, configurable: true });
 }
 
 const stats = (page, id) => page.evaluate((id) => {
@@ -191,6 +192,55 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   await page2.click("#b-load");
   await page2.waitForFunction(() => !document.getElementById("nogpu").hidden);
   check("no WebGPU -> shows the 'this browser can't run it' notice", /can't run it/.test(await page2.textContent("#nogpu")) && !(await page2.isVisible("#loadBox")));
+
+  // a graphics card without shader-f16 is turned away before the 2.6 GB download
+  const noF16 = () => { window.__fakeGpu = true; Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => ({ features: new Set() }) }, configurable: true }); };
+  const page3 = await ctx.newPage();
+  await page3.addInitScript(noF16);
+  await page3.addInitScript(installFakeWorker);
+  await page3.goto(`http://localhost:${PORT}/pix2pix/anything.html`);
+  await page3.waitForFunction(() => !document.getElementById("nogpu").hidden);
+  check("no shader-f16 -> says so up front and offers no download", /16-bit/.test(await page3.textContent("#nogpu")) && !(await page3.isVisible("#loadBox")));
+  const page4 = await ctx.newPage();
+  await page4.addInitScript(noF16);
+  await page4.addInitScript(installFakeWorker);
+  await page4.goto(`http://localhost:${PORT}/pix2pix/anything.html?force=1`);
+  await page4.waitForTimeout(300);
+  check("?force skips that check", await page4.isHidden("#nogpu") && await page4.isVisible("#loadBox"));
+  await page4.click("#b-load");
+  await page4.waitForFunction(() => document.body.dataset.state === "ready");
+  check("?force is passed on to the worker", (await sent(page4)).some((m) => m.type === "load"));
+
+  // the worker refusing at load time (no-f16) shows the same notice
+  const page5 = await ctx.newPage();
+  await page5.addInitScript(installFakeWorker, "no-f16");
+  await page5.goto(`http://localhost:${PORT}/pix2pix/anything.html`);
+  await page5.click("#b-load");
+  await page5.waitForFunction(() => !document.getElementById("nogpu").hidden);
+  check("worker says no-f16 -> the 16-bit notice", /16-bit/.test(await page5.textContent("#nogpu")));
+
+  // a blank result must not take the page down: the AI stays loaded, the error shows, the next try works
+  const page6 = await ctx.newPage();
+  await page6.addInitScript(installFakeWorker);
+  await page6.addInitScript(() => {
+    const W = window.Worker;
+    window.Worker = class extends W {
+      postMessage(m) {
+        if (m.type === "run" && !window.__blankedOnce) { window.__blankedOnce = true; window.__sent.push({ type: "run" }); this.emit({ type: "error", id: m.id, code: "blank", message: "The AI returned a blank picture." }); return; }
+        return super.postMessage(m);
+      }
+    };
+  });
+  await page6.goto(`http://localhost:${PORT}/pix2pix/anything.html`);
+  await page6.click("#b-load");
+  await page6.waitForFunction(() => document.body.dataset.state === "ready");
+  await page6.fill("#prompt", "a cat");
+  await page6.click("#b-gen");
+  await page6.waitForFunction(() => /blank picture/.test(document.getElementById("status").textContent));
+  check("a blank result shows an error but the page stays ready", await page6.evaluate(() => document.body.dataset.state) === "ready" && await page6.isEnabled("#b-gen"));
+  await page6.click("#b-gen");
+  await waitRuns(page6, 1);
+  check("and the next try works", true);
 
   // the tabs link the two pages
   check("tabs link to the small model page", await page.locator('a.nav-link[href="index.html"]').count() === 1);

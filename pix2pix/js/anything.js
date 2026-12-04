@@ -5,7 +5,7 @@ import { isCached } from "./modelcache.mjs";
 const $ = (id) => document.getElementById(id);
 const DEFAULT_BASE = "https://huggingface.co/schmuell/sd-turbo-ort-web/resolve/main/";
 // ?modelBase=http://localhost:8000/ lets you serve the model files yourself
-const BASE = (new URLSearchParams(location.search).get("modelBase") || DEFAULT_BASE).replace(/\/?$/, "/");
+const BASE = (new URLSearchParams(location.search).get("modelBase") || DEFAULT_BASE).replace(/\/?$/, "/");   // see PARAMS below for ?force and ?debug
 const CACHE = "pix2pix-sd-turbo-v1";
 const FILE_SIZES = { text_encoder: 681393168, vae_encoder: 68430468, vae_decoder: 99094314, unet: 1733430199 };
 const TOTAL = Object.values(FILE_SIZES).reduce((a, b) => a + b, 0);
@@ -20,6 +20,19 @@ const STYLES = [
   ["Photo (follows the drawing loosely)", ", photograph, natural light, sharp focus"],
 ];
 for (const [name] of STYLES) $("style").add(new Option(name, name));
+
+const PARAMS = new URLSearchParams(location.search);
+const FORCE = PARAMS.has("force");
+const NOGPU_TEXT = {
+  "no-webgpu": "This browser can't run it. You need a recent Chrome or Edge on a computer with a graphics card (WebGPU).",
+  "no-adapter": "This browser can't run it. No graphics card was found for WebGPU. You need a recent Chrome or Edge on a computer with a graphics card.",
+  "no-f16": "Your graphics card (or its driver) doesn't support 16-bit shader math, which this AI needs. Without it the picture comes out blank, so it isn't loaded. A newer computer with an up-to-date Chrome or Edge usually has it.",
+};
+function showNoGpu(code) {
+  $("nogpu").textContent = NOGPU_TEXT[code] || NOGPU_TEXT["no-webgpu"];
+  $("nogpu").hidden = false;
+  $("loadBox").hidden = true;
+}
 
 const state = { ready: false, busy: false, seed: (Math.random() * 2 ** 32) >>> 0, runId: 0, autoTimer: null, got: {} };
 const say = (t, err) => { $("status").textContent = t; $("status").classList.toggle("text-danger", !!err); $("status").classList.toggle("text-muted", !err); };
@@ -82,10 +95,9 @@ worker.onmessage = (e) => {
   } else if (m.type === "error") {
     state.busy = false;
     $("busy").hidden = true;
-    document.body.dataset.state = "error";
-    if (m.code === "no-webgpu" || m.code === "no-adapter") { $("nogpu").hidden = false; $("loadBox").hidden = true; }
-    else { $("b-load").disabled = false; $("progWrap").hidden = true; $("loadStatus").textContent = ""; }
-    say("Something went wrong: " + m.message, true);
+    if (m.code in NOGPU_TEXT) { document.body.dataset.state = "error"; showNoGpu(m.code); say(NOGPU_TEXT[m.code], true); }
+    else if (state.ready) { say("Something went wrong: " + m.message, true); }   // a failed picture, the AI itself is still loaded
+    else { document.body.dataset.state = "error"; $("b-load").disabled = false; $("progWrap").hidden = true; $("loadStatus").textContent = ""; say("Something went wrong: " + m.message, true); }
     refreshButtons();
   }
 };
@@ -93,7 +105,14 @@ worker.onerror = (e) => say("Could not start: " + (e.message || "unknown error")
 
 /* ---------- loading ---------- */
 async function boot() {
-  if (!navigator.gpu) { $("nogpu").hidden = false; $("loadBox").hidden = true; say("No WebGPU in this browser.", true); return; }
+  if (!navigator.gpu) { showNoGpu("no-webgpu"); say(NOGPU_TEXT["no-webgpu"], true); return; }
+  // look before offering a 2.6 GB download
+  if (navigator.gpu.requestAdapter) {
+    let adapter = null;
+    try { adapter = await navigator.gpu.requestAdapter(); } catch (err) { /* treated as no adapter */ }
+    if (!adapter) { showNoGpu("no-adapter"); say(NOGPU_TEXT["no-adapter"], true); return; }
+    if (!adapter.features.has("shader-f16") && !FORCE) { showNoGpu("no-f16"); say(NOGPU_TEXT["no-f16"], true); return; }
+  }
   const cached = await isCached(BASE + "unet/model.onnx", CACHE);
   $("b-load").textContent = cached ? "Start the AI (already downloaded)" : "Download and start the AI (2.6 GB, one time)";
 }
@@ -101,7 +120,7 @@ $("b-load").onclick = () => {
   $("b-load").disabled = true;
   $("progWrap").hidden = false;
   say("Loading the AI. Keep this tab open.");
-  worker.postMessage({ type: "load", base: BASE, debug: new URLSearchParams(location.search).has("debug") });
+  worker.postMessage({ type: "load", base: BASE, debug: PARAMS.has("debug"), force: FORCE });
 };
 
 /* ---------- generating ---------- */

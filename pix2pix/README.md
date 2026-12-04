@@ -24,7 +24,9 @@ What to expect:
 
 Needs:
 
-- A browser with **WebGPU** (recent Chrome or Edge) and a graphics card with a few GB of memory.
+- A browser with **WebGPU** (recent Chrome or Edge) and a graphics card with a few GB of memory that supports 16-bit
+  shader math (`shader-f16`; most recent cards and drivers do). The page checks this before offering the download and says
+  so if it is missing. Open it with `?force` to skip the check (expect blank pictures, see below).
 - A **2.6 GB download**, once. The page loads the files from Hugging Face (`schmuell/sd-turbo-ort-web`) and keeps them
   in the browser's Cache Storage. They are not in this repo. To host them yourself, copy that folder to your own server
   and open the page with `?modelBase=https://your-server/path/` (the folder that contains `unet/`, `vae_decoder/`, ...).
@@ -113,12 +115,19 @@ Two more need the SD-Turbo files on disk, so they skip themselves unless you set
 - `sd.pipeline.test.mjs` runs the JavaScript pipeline on the real models (onnxruntime-node, CPU) and compares it with
   the Python reference made by `tools/sd_reference.py`.
 - `sd.webgpu.test.js` runs the real page, worker and WebGPU backend in chromium, records the exact inputs, repeats them on
-  the CPU and compares the two pictures. Headless chromium's WebGPU is software emulation, so this takes many minutes.
+  the CPU and compares the two pictures. Headless chromium's WebGPU is software emulation without `shader-f16`, so the
+  page refuses to run there and the test skips (`SD_FORCE=1` runs it anyway, many minutes, and shows the blank result).
 
 What has and hasn't been checked, honestly:
 
 - The tokenizer, scheduler and pipeline match the Python/diffusers reference on the real models.
 - The small-model page and the draw-anything page behave correctly in a browser (the latter with a stand-in worker).
-- The WebGPU run is on software-emulated WebGPU only. It has not been run on a real graphics card, so speed and
-  memory use there are unknown. Cards without 16-bit shader support (`shader-f16`) are the likeliest to struggle.
+- **Not checked on a real graphics card.** The only WebGPU available here was software emulation without `shader-f16`.
+  On it, all four models load but return all zeros (a flat gray picture) because the graphics shaders onnxruntime-web
+  writes for the 16-bit weights fail to compile ("'f16' type used without 'f16' extension enabled"), while a tiny float32
+  test model computes correctly. That is why the page requires `shader-f16` and also rejects a flat result.
+  Whether the models give the right picture, how fast, and in how much memory on a real GPU is unknown.
+- Things learned about onnxruntime-web 1.23 that the worker depends on: the page must use `ort.all.min.mjs` with the
+  shipped jsep runtime (`ort.webgpu.min.mjs` needs a different wasm file), and fixing all five UNet dimensions with
+  `freeDimensionOverrides` makes the runtime abort while loading it, so the `steps` dimension is left free.
 - The small-model training run is only checked end to end on fake data, and the VGG loss was never exercised.

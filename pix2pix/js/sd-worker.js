@@ -1,6 +1,6 @@
 /* Runs SD-Turbo on the graphics card, off the main thread.
  *
- *   -> { type: "load", base, debug }                        base = folder holding text_encoder/, unet/, ...; debug = verbose logs
+ *   -> { type: "load", base, debug, force }                 base = folder holding text_encoder/, unet/, ...; debug = verbose logs; force = skip the shader-f16 check
  *   <- { type: "progress", file, got, total } ...  { type: "phase", text }
  *   <- { type: "ready", f16 }  |  { type: "error", message, code }
  *   -> { type: "run", id, prompt, sketch: Float32Array(3*512*512), keep, seed }
@@ -49,6 +49,7 @@ async function makeSession(bytes, shapes) {
       const opts = {
         executionProviders: [{ name: "webgpu", preferredLayout: "NHWC" }],
         graphOptimizationLevel: a.level,
+        logSeverityLevel: 3,
         freeDimensionOverrides: shapes,
       };
       if (a.lean) {
@@ -64,12 +65,15 @@ async function makeSession(bytes, shapes) {
   throw new Error(errors.join(" | "));
 }
 
-async function load(base, debug) {
+async function load(base, debug, force) {
   if (debug) { ort.env.logLevel = "verbose"; ort.env.debug = true; }
   if (!self.navigator || !self.navigator.gpu) throw Object.assign(new Error("This browser has no WebGPU."), { code: "no-webgpu" });
   const adapter = await self.navigator.gpu.requestAdapter();
   if (!adapter) throw Object.assign(new Error("No usable graphics card was found for WebGPU."), { code: "no-adapter" });
   const f16 = adapter.features.has("shader-f16");
+  // These models store their weights in 16-bit floats. Without shader-f16 the graphics card returns all zeros (checked in a
+  // software WebGPU: every model gave a blank result), so refuse now instead of after a 2.6 GB download. ?force overrides.
+  if (!f16 && !force) throw Object.assign(new Error("This graphics card has no 16-bit shader support (shader-f16)."), { code: "no-f16" });
 
   const vocab = await (await fetch(new URL("../sd/tokenizer/vocab.json", HERE))).json();
   const merges = await (await fetch(new URL("../sd/tokenizer/merges.txt", HERE))).text();
@@ -98,13 +102,17 @@ async function run(m) {
     ort, sessions, sketch: m.sketch, emb, keep: m.keep, seed: m.seed,
     onStep: (k, n) => post({ type: "step", id: m.id, k, n }),
   });
+  const c = res.chw;
+  let flat = true;
+  for (let i = 1; i < c.length; i++) if (c[i] !== c[0]) { flat = false; break; }
+  if (flat) throw Object.assign(new Error("The AI returned a blank picture. This graphics card probably can't run it properly."), { code: "blank" });
   post({ type: "result", id: m.id, rgba: res.rgba, ms: performance.now() - t0 }, [res.rgba.buffer]);
 }
 
 self.onmessage = async (e) => {
   const m = e.data;
   try {
-    if (m.type === "load") post({ type: "ready", f16: await load(m.base, m.debug) });
+    if (m.type === "load") post({ type: "ready", f16: await load(m.base, m.debug, m.force) });
     else if (m.type === "run") await run(m);
   } catch (err) {
     post({ type: "error", id: m.id, code: err && err.code, message: String((err && err.message) || err) });

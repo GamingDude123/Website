@@ -8,6 +8,7 @@
  *   ORT_NODE=path/to/node_modules/onnxruntime-node  node pix2pix/test/sd.webgpu.test.js
  *
  * SD_KEEP=2 makes it faster (two denoising steps instead of three).
+ * Without shader-f16 (headless chromium's software WebGPU) the page refuses to run and this test skips; SD_FORCE=1 runs it anyway.
  */
 const { SD_DIR, ORT_NODE } = process.env;
 if (!SD_DIR) { console.log("SKIP: set SD_DIR (see the header of this file)"); process.exit(0); }
@@ -68,8 +69,17 @@ function spyOnWorker() {
     const mem = setInterval(() => { try { const kb = require("child_process").execSync("ps -eo rss,comm | grep -i chrom | awk '{s+=$1} END {print s}'").toString().trim(); console.log("   [mem] chromium rss", (kb / 1048576).toFixed(2), "GB"); } catch (e) { /* ignore */ } }, 5000);
     mem.unref();
   }
-  await page.goto(`http://localhost:${PORT}/pix2pix/anything.html?modelBase=http://localhost:${PORT}/models/${DEBUG ? "&debug=1" : ""}`);
+  await page.goto(`http://localhost:${PORT}/pix2pix/anything.html?modelBase=http://localhost:${PORT}/models/${DEBUG ? "&debug=1" : ""}${process.env.SD_FORCE ? "&force=1" : ""}`);
   check("the page sees WebGPU", await page.evaluate(() => !!navigator.gpu));
+  const hasF16 = await page.evaluate(async () => { const a = await navigator.gpu.requestAdapter(); return !!a && a.features.has("shader-f16"); });
+  if (!hasF16 && !process.env.SD_FORCE) {
+    // checked: on a WebGPU without shader-f16 (headless chromium's software one) every one of these models returns zeros
+    console.log("SKIP: this browser's WebGPU has no shader-f16, so the page refuses to run (that is tested in anything.browser.test.js).");
+    console.log("      Run it on a machine with a real GPU, or set SD_FORCE=1 to run anyway and see the blank result.");
+    await browser.close(); server.close();
+    console.log(fails ? `${fails} failed` : "all passed");
+    process.exit(fails ? 1 : 0);
+  }
 
   await page.click("#b-load");
   let lastStatus = "";
@@ -93,7 +103,7 @@ function spyOnWorker() {
   await page.selectOption("#freedom", KEEP);
   await page.click("#b-gen");
   log("generating (software WebGPU is slow)...");
-  await page.waitForFunction(() => (+document.body.dataset.runs || 0) >= 1 || document.body.dataset.state === "error", null, { timeout: 60 * 60 * 1000 });
+  await page.waitForFunction(() => (+document.body.dataset.runs || 0) >= 1 || document.body.dataset.state === "error" || /Something went wrong/.test(document.getElementById("status").textContent), null, { timeout: 60 * 60 * 1000 });
   check("a picture came back from WebGPU", (await page.evaluate(() => +document.body.dataset.runs || 0)) === 1, await page.textContent("#status"));
   log("status:", await page.textContent("#status"));
   await page.screenshot({ path: path.join(OUT, "webgpu.png"), fullPage: true });
