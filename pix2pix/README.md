@@ -27,10 +27,28 @@ Needs:
 - A browser with **WebGPU** (recent Chrome or Edge) and a graphics card with a few GB of memory that supports 16-bit
   shader math (`shader-f16`; most recent cards and drivers do). The page checks this before offering the download and says
   so if it is missing. Open it with `?force` to skip the check (expect blank pictures, see below).
-- A **2.6 GB download**, once. The page loads the files from Hugging Face (`schmuell/sd-turbo-ort-web`) and keeps them
+- A **2.7 GB download**, once (2.6 GB picture AI + 89 MB drawing namer). The page loads the files from Hugging Face
+  (`schmuell/sd-turbo-ort-web`, `Xenova/clip-vit-base-patch32`) and keeps them
   in the browser's Cache Storage. They are not in this repo. To host them yourself, copy that folder to your own server
   and open the page with `?modelBase=https://your-server/path/` (the folder that contains `unet/`, `vae_decoder/`, ...).
 - The model's licence (Stability AI, **non-commercial**). Fine for a personal site, not for one that makes money.
+
+The drawing namer (when you type nothing):
+
+- The picture AI cannot tell what a rough drawing is. On a real drawing (a smiley face) it made a jar with no eyes; given
+  the words "smiling cartoon face" the eyes and smile appeared. So when the box is empty, a second AI names the drawing
+  first and its name is used as the words. Typing something always wins.
+- How: CLIP ViT-B/32 (89 MB, 8-bit, runs on the processor so the graphics card stays free, about 0.2 s per drawing)
+  turns the drawing into 512 numbers, and a small classifier (`sd/namer.json`, 0.5 MB) maps them to one of 345 doodle
+  classes (cat, house, tree, face, ...). `js/namer.mjs` has the code, `tools/train_namer.py` retrains the classifier.
+- How good: on 1,500 Quick, Draw! doodles it never saw, the right name comes first 52% of the time and in the top three
+  72% of the time (people themselves get about 60-70% on these). It only names a drawing when it is at least 25% sure,
+  and those names were right about two times in three. Below that, or on a blank page, the picture AI guesses as before.
+  The numbers come from rendered doodles, not from drawings made on this page, so expect it to vary.
+- It only knows those 345 things. Anything else gets the nearest one or no name; type a few words for those.
+- The page says what it guessed ("It looks like a smiley face. Wrong? Type a few words and press Enter.").
+  `?clipUrl=none` leaves it out, `?clipUrl=https://.../vision_model_quantized.onnx` serves the model yourself.
+- Credits: Quick, Draw! data by Google, CC BY 4.0. CLIP by OpenAI, MIT. ONNX export by Xenova.
 
 Files:
 
@@ -38,6 +56,7 @@ Files:
 - `js/sd-worker.js` - loads the four models and runs them in a web worker.
 - `js/sd-pipeline.mjs` - the pipeline as plain functions (no browser needed, so node can test it).
 - `js/clip.mjs` - the prompt tokenizer. `sd/tokenizer/` holds its vocabulary.
+- `js/namer.mjs`, `sd/namer.json` - names the drawing when you have not typed what it is (see above).
 - `js/fp16.mjs` - half-precision conversion for the VAE encoder.
 - `js/modelcache.mjs` - downloads with progress and saves to Cache Storage.
 - `js/sketchpad.mjs` - the drawing surface.
@@ -108,6 +127,7 @@ node pix2pix/test/imageops.test.mjs        # pixel maths for the small model
 node pix2pix/test/clip.test.mjs            # prompt tokenizer, half floats, scheduler (vs Hugging Face / diffusers)
 node pix2pix/test/browser.test.js          # small-model page in chromium (needs playwright)
 node pix2pix/test/anything.browser.test.js # draw-anything page in chromium, AI worker stood in
+node pix2pix/test/namer.test.mjs           # drawing namer maths against the Python it was trained with
 ```
 
 Two more need the SD-Turbo files on disk, so they skip themselves unless you set `SD_DIR`. See the top of each file.

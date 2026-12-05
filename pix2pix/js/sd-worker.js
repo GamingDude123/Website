@@ -1,15 +1,19 @@
 /* Runs SD-Turbo on the graphics card, off the main thread.
  *
- *   -> { type: "load", base, debug, force }                 base = folder holding text_encoder/, unet/, ...; debug = verbose logs; force = skip the shader-f16 check
+ *   -> { type: "load", base, namerUrl, debug, force }       base = folder holding text_encoder/, unet/, ...; namerUrl = CLIP vision model (optional);
+ *                                                           debug = verbose logs; force = skip the shader-f16 check
  *   <- { type: "progress", file, got, total } ...  { type: "phase", text }
- *   <- { type: "ready", f16 }  |  { type: "error", message, code }
- *   -> { type: "run", id, prompt, sketch: Float32Array(3*512*512), keep, seed }
- *   <- { type: "step", id, k, n }  ...  { type: "result", id, rgba: Uint8ClampedArray, ms }
+ *   <- { type: "ready", f16, namer }  |  { type: "error", message, code }
+ *   -> { type: "run", id, subject, suffix, sketch: Float32Array(3*512*512), keep, seed }
+ *                                                           subject = what the person typed ("" = work it out from the drawing); suffix = the style words
+ *   <- { type: "named", id, guess }                        (only when nothing was typed and the drawing was named)
+ *   <- { type: "step", id, k, n }  ...  { type: "result", id, rgba: Uint8ClampedArray, ms, guess: { name, phrase, p } | null }
  */
 import * as ort from "../vendor/ort/ort.all.min.mjs";
 import { ClipTokenizer } from "./clip.mjs";
 import { fetchCached } from "./modelcache.mjs";
 import { encodePrompt, img2img } from "./sd-pipeline.mjs";
+import { Namer, decodeHead } from "./namer.mjs";
 
 const HERE = new URL(".", import.meta.url);
 ort.env.wasm.wasmPaths = {
@@ -32,7 +36,7 @@ const SHAPES = {
 // The biggest model goes first, so if this device cannot hold it the error shows up straight away, before any waiting.
 const ORDER = ["unet", "text_encoder", "vae_encoder", "vae_decoder"];
 
-let sessions = null, tokenizer = null;
+let sessions = null, tokenizer = null, namer = null;
 const embCache = new Map();
 const post = (m, transfer) => self.postMessage(m, transfer || []);
 
@@ -65,7 +69,22 @@ async function makeSession(bytes, shapes) {
   throw new Error(errors.join(" | "));
 }
 
-async function load(base, debug, force) {
+async function loadNamer(url) {
+  // Optional: if it fails, pictures still work, the person just has to type what they drew.
+  try {
+    const head = decodeHead(await (await fetch(new URL("../sd/namer.json", HERE))).json());
+    const bytes = await fetchCached(url, CACHE, (got, total) => post({ type: "progress", file: "clip", got, total }));
+    post({ type: "phase", text: "Starting the drawing namer..." });
+    // 8-bit weights: the plain processor runs these, and it keeps the graphics card free for the picture
+    const session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"], graphOptimizationLevel: "all", logSeverityLevel: 3 });
+    return new Namer(ort, session, head);
+  } catch (err) {
+    console.error("namer failed to load:", err);
+    return null;
+  }
+}
+
+async function load(base, namerUrl, debug, force) {
   if (debug) { ort.env.logLevel = "verbose"; ort.env.debug = true; }
   if (!self.navigator || !self.navigator.gpu) throw Object.assign(new Error("This browser has no WebGPU."), { code: "no-webgpu" });
   const adapter = await self.navigator.gpu.requestAdapter();
@@ -87,16 +106,21 @@ async function load(base, debug, force) {
     out[name] = await makeSession(bytes, SHAPES[name]);
   }
   sessions = { textEncoder: out.text_encoder, vaeEncoder: out.vae_encoder, unet: out.unet, vaeDecoder: out.vae_decoder };
-  return f16;
+  namer = namerUrl ? await loadNamer(namerUrl) : null;
+  return { f16, namer: !!namer };
 }
 
 async function run(m) {
   const t0 = performance.now();
-  let emb = embCache.get(m.prompt);
+  // nothing typed: name the drawing; if that is not possible or not certain, a plain "a picture"
+  const guess = m.subject ? null : namer ? await namer.guess(m.sketch) : null;
+  if (guess) post({ type: "named", id: m.id, guess: { name: guess.name, phrase: guess.phrase, p: guess.p } });   // show it while the picture is being made
+  const prompt = (m.subject || (guess && guess.phrase) || "a picture") + m.suffix;
+  let emb = embCache.get(prompt);
   if (!emb) {
-    emb = await encodePrompt(ort, sessions.textEncoder, tokenizer.encode(m.prompt));
+    emb = await encodePrompt(ort, sessions.textEncoder, tokenizer.encode(prompt));
     if (embCache.size > 8) embCache.clear();
-    embCache.set(m.prompt, emb);
+    embCache.set(prompt, emb);
   }
   const res = await img2img({
     ort, sessions, sketch: m.sketch, emb, keep: m.keep, seed: m.seed,
@@ -106,13 +130,13 @@ async function run(m) {
   let flat = true;
   for (let i = 1; i < c.length; i++) if (c[i] !== c[0]) { flat = false; break; }
   if (flat) throw Object.assign(new Error("The AI returned a blank picture. This graphics card probably can't run it properly."), { code: "blank" });
-  post({ type: "result", id: m.id, rgba: res.rgba, ms: performance.now() - t0 }, [res.rgba.buffer]);
+  post({ type: "result", id: m.id, rgba: res.rgba, ms: performance.now() - t0, guess: guess && { name: guess.name, phrase: guess.phrase, p: guess.p } }, [res.rgba.buffer]);
 }
 
 self.onmessage = async (e) => {
   const m = e.data;
   try {
-    if (m.type === "load") post({ type: "ready", f16: await load(m.base, m.debug, m.force) });
+    if (m.type === "load") post({ type: "ready", ...(await load(m.base, m.namerUrl, m.debug, m.force)) });
     else if (m.type === "run") await run(m);
   } catch (err) {
     post({ type: "error", id: m.id, code: err && err.code, message: String((err && err.message) || err) });

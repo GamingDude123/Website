@@ -49,7 +49,7 @@ function spyOnWorker() {
   const Real = window.Worker;
   window.Worker = class extends Real {
     postMessage(m, t) {
-      if (m && m.type === "run") window.__runs.push({ prompt: m.prompt, keep: m.keep, seed: m.seed, sketch: Array.from(m.sketch) });
+      if (m && m.type === "run") window.__runs.push({ prompt: (m.subject || "a picture") + m.suffix, keep: m.keep, seed: m.seed, sketch: Array.from(m.sketch) });
       return super.postMessage(m, t);
     }
   };
@@ -69,7 +69,7 @@ function spyOnWorker() {
     const mem = setInterval(() => { try { const kb = require("child_process").execSync("ps -eo rss,comm | grep -i chrom | awk '{s+=$1} END {print s}'").toString().trim(); console.log("   [mem] chromium rss", (kb / 1048576).toFixed(2), "GB"); } catch (e) { /* ignore */ } }, 5000);
     mem.unref();
   }
-  await page.goto(`http://localhost:${PORT}/pix2pix/anything.html?modelBase=http://localhost:${PORT}/models/${DEBUG ? "&debug=1" : ""}${process.env.SD_FORCE ? "&force=1" : ""}`);
+  await page.goto(`http://localhost:${PORT}/pix2pix/anything.html?modelBase=http://localhost:${PORT}/models/&clipUrl=none${DEBUG ? "&debug=1" : ""}${process.env.SD_FORCE ? "&force=1" : ""}`);
   check("the page sees WebGPU", await page.evaluate(() => !!navigator.gpu));
   const hasF16 = await page.evaluate(async () => { const a = await navigator.gpu.requestAdapter(); return !!a && a.features.has("shader-f16"); });
   if (!hasF16 && !process.env.SD_FORCE) {

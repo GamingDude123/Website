@@ -39,12 +39,12 @@ function installFakeWorker(failLoadWith) {
     constructor() { this.onmessage = null; }
     emit(data) { setTimeout(() => this.onmessage && this.onmessage({ data }), 0); }
     postMessage(m) {
-      window.__sent.push({ type: m.type, prompt: m.prompt, keep: m.keep, seed: m.seed, base: m.base, sketchLen: m.sketch && m.sketch.length, sketchHead: m.sketch && Array.from(m.sketch.slice(0, 3)) });
+      window.__sent.push({ type: m.type, prompt: m.type === "run" ? (m.subject || "a picture") + m.suffix : undefined, subject: m.subject, suffix: m.suffix, namerUrl: m.namerUrl, keep: m.keep, seed: m.seed, base: m.base, sketchLen: m.sketch && m.sketch.length, sketchHead: m.sketch && Array.from(m.sketch.slice(0, 3)) });
       if (m.type === "load") {
         if (failLoadWith) { this.emit({ type: "error", code: failLoadWith, message: "no gpu here" }); return; }
         for (const [file, size] of [["text_encoder", 681393168], ["vae_encoder", 68430468], ["vae_decoder", 99094314], ["unet", 1733430199]]) this.emit({ type: "progress", file, got: size, total: size });
         this.emit({ type: "phase", text: "Starting unet on the graphics card..." });
-        this.emit({ type: "ready", f16: true });
+        this.emit({ type: "ready", f16: true, namer: !window.__namerFails });
       } else if (m.type === "run") {
         for (let k = 1; k <= 3; k++) this.emit({ type: "step", id: m.id, k, n: 3 });
         const n = 512 * 512, px = new Uint8ClampedArray(4 * n);
@@ -52,7 +52,8 @@ function installFakeWorker(failLoadWith) {
           for (let c = 0; c < 3; c++) px[i * 4 + c] = 255 - Math.round((m.sketch[c * n + i] + 1) * 127.5);
           px[i * 4 + 3] = 255;
         }
-        this.emit({ type: "result", id: m.id, rgba: px, ms: 1234 });
+        // like the real worker: with nothing typed, the drawing gets named (when a guess is set up for the test)
+        this.emit({ type: "result", id: m.id, rgba: px, ms: 1234, guess: !m.subject && window.__guess ? { name: "smiley face", phrase: "a smiley face", p: 0.4 } : null });
       }
     }
   };
@@ -103,6 +104,8 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   await waitRuns(page, 1);
   const noText = (await sent(page)).filter((m) => m.type === "run")[0];
   check("with no text typed, the status tells you typing helps", /Type a few words/.test(await page.textContent("#status")));
+  check("the worker is told where to get the drawing namer", /Xenova\/clip-vit-base-patch32.*vision_model_quantized\.onnx$/.test(load.namerUrl || ""), load.namerUrl);
+  check("typed text goes to the worker as the subject, with the style apart", noText.subject === "" && /bold outline|flat colors|cartoon/.test(noText.suffix), JSON.stringify([noText.subject, noText.suffix]));
   check("no prompt -> still makes a picture, with a plain default subject", /^a picture, /.test(noText.prompt), noText.prompt);
 
   // draw a red line
@@ -279,6 +282,34 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   await page6.click("#b-gen");
   await waitRuns(page6, 1);
   check("and the next try works", true);
+
+  // the drawing namer: what the person sees
+  const stroke = async (pg) => { const bx = await pg.locator("#sketch").boundingBox(); await pg.mouse.move(bx.x + 100, bx.y + 100); await pg.mouse.down(); await pg.mouse.move(bx.x + 300, bx.y + 160); await pg.mouse.up(); };
+  const page7 = await ctx.newPage();
+  await page7.addInitScript(() => { window.__guess = true; });
+  await page7.addInitScript(installFakeWorker);
+  await page7.goto(`http://localhost:${PORT}/pix2pix/anything.html`);
+  await page7.click("#b-load"); await page7.waitForFunction(() => document.body.dataset.state === "ready");
+  await stroke(page7);
+  await page7.waitForFunction(() => /Done in/.test(document.getElementById("status").textContent));
+  check("nothing typed + a guess -> says what it looks like", /It looks like a smiley face\. Wrong\? Type a few words/.test(await page7.textContent("#status")), (await page7.textContent("#status")).trim());
+  await page7.fill("#prompt", "a happy sun"); await page7.keyboard.press("Enter");
+  await page7.waitForFunction(() => !/It looks like/.test(document.getElementById("status").textContent) && /Done in/.test(document.getElementById("status").textContent));
+  const run7 = (await sent(page7)).filter((m) => m.type === "run").pop();
+  check("typed text wins over the guess", run7.subject === "a happy sun" && /^a happy sun, /.test(run7.prompt), run7.prompt);
+
+  const page8 = await ctx.newPage();
+  await page8.addInitScript(installFakeWorker);
+  await page8.goto(`http://localhost:${PORT}/pix2pix/anything.html?clipUrl=none`);
+  await page8.click("#b-load"); await page8.waitForFunction(() => document.body.dataset.state === "ready");
+  check("?clipUrl=none leaves the namer out", (await sent(page8)).find((m) => m.type === "load").namerUrl === null && !/didn't load/.test(await page8.textContent("#status")));
+
+  const page9 = await ctx.newPage();
+  await page9.addInitScript(() => { window.__namerFails = true; });
+  await page9.addInitScript(installFakeWorker);
+  await page9.goto(`http://localhost:${PORT}/pix2pix/anything.html`);
+  await page9.click("#b-load"); await page9.waitForFunction(() => document.body.dataset.state === "ready");
+  check("if the namer didn't load, the page says so and still works", /didn't load/.test(await page9.textContent("#status")) && await page9.isEnabled("#b-gen"), (await page9.textContent("#status")).trim());
 
   // the tabs link the two pages
   check("tabs link to the small model page", await page.locator('a.nav-link[href="index.html"]').count() === 1);

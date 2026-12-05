@@ -7,7 +7,10 @@ const DEFAULT_BASE = "https://huggingface.co/schmuell/sd-turbo-ort-web/resolve/m
 // ?modelBase=http://localhost:8000/ lets you serve the model files yourself
 const BASE = (new URLSearchParams(location.search).get("modelBase") || DEFAULT_BASE).replace(/\/?$/, "/");   // see PARAMS below for ?force and ?debug
 const CACHE = "pix2pix-sd-turbo-v1";
-const FILE_SIZES = { text_encoder: 681393168, vae_encoder: 68430468, vae_decoder: 99094314, unet: 1733430199 };
+// the CLIP model names your drawing when you have not typed what it is; ?clipUrl= to serve it yourself, ?clipUrl=none to leave it out
+const CLIP_URL = new URLSearchParams(location.search).get("clipUrl") || "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_quantized.onnx";
+const USE_CLIP = CLIP_URL !== "none";
+const FILE_SIZES = { text_encoder: 681393168, vae_encoder: 68430468, vae_decoder: 99094314, unet: 1733430199, ...(USE_CLIP ? { clip: 89117001 } : {}) };
 const TOTAL = Object.values(FILE_SIZES).reduce((a, b) => a + b, 0);
 
 const STYLES = [
@@ -77,7 +80,10 @@ worker.onmessage = (e) => {
     $("loadBox").hidden = true;
     document.body.dataset.state = "ready";
     setReady(true);
-    say(m.f16 ? "Ready. Draw something and press Make it." : "Ready, but your graphics card doesn't support 16-bit math, so it may be slow or run out of memory. Draw something and press Make it.");
+    const noNamer = USE_CLIP && !m.namer ? " The part that names your drawing didn't load, so type what it is for the best pictures." : "";
+    say((m.f16 ? "Ready. Draw something and press Make it." : "Ready, but your graphics card doesn't support 16-bit math, so it may be slow or run out of memory. Draw something and press Make it.") + noNamer);
+  } else if (m.type === "named") {
+    if (m.id === state.runId) $("busy").textContent = `looks like ${m.guess.phrase}...`;
   } else if (m.type === "step") {
     if (m.id === state.runId) $("busy").textContent = `step ${m.k} of ${m.n}`;
   } else if (m.type === "result") {
@@ -87,8 +93,10 @@ worker.onmessage = (e) => {
     state.hasResult = true;
     $("busy").hidden = true;
     document.body.dataset.runs = String((+document.body.dataset.runs || 0) + 1);
-    // measured: with no text the AI guesses the subject from the lines and often guesses wrong (a face became a jar); two words fix it
-    const tip = $("prompt").value.trim() ? "" : " It can't tell what you drew. Type a few words (like \"smiling face\") and press Enter for a much better picture.";
+    // with no text the picture AI guesses the subject from the lines and often guesses wrong (a face became a jar), so a separate AI names the drawing
+    const tip = $("prompt").value.trim() ? "" : m.guess
+      ? ` It looks like ${m.guess.phrase}. Wrong? Type a few words and press Enter.`
+      : " It can't tell what you drew. Type a few words (like \"smiling face\") and press Enter for a much better picture.";
     say(`Done in ${(m.ms / 1000).toFixed(1)} seconds.${tip}`);
     refreshButtons();
     if (liveDirty) live();   // the drawing moved on while this one was being made
@@ -121,7 +129,7 @@ $("b-load").onclick = () => {
   $("b-load").disabled = true;
   $("progWrap").hidden = false;
   say("Loading the AI. Keep this tab open.");
-  worker.postMessage({ type: "load", base: BASE, debug: PARAMS.has("debug"), force: FORCE });
+  worker.postMessage({ type: "load", base: BASE, namerUrl: USE_CLIP ? CLIP_URL : null, debug: PARAMS.has("debug"), force: FORCE });
 };
 
 /* ---------- generating ---------- */
@@ -135,9 +143,9 @@ function live() {
 }
 function generate(newSeed) {
   if (!state.ready || state.busy) return;
-  const text = $("prompt").value.trim() || "a picture";   // typing is optional: with nothing typed it goes by the drawing alone
+  const text = $("prompt").value.trim();   // typing is optional: with nothing typed the worker names the drawing itself
   if (newSeed) state.seed = (Math.random() * 2 ** 32) >>> 0;
-  const suffix = STYLES.find((s) => s[0] === $("style").value)[1];
+  const suffix = STYLES.find((s) => s[0] === $("style").value)[1];   // the worker adds it to what you typed
   liveDirty = false;
   state.busy = true;
   state.runId++;
@@ -146,7 +154,7 @@ function generate(newSeed) {
   say("Drawing...");
   refreshButtons();
   const sketch = rgbaToChw(pad.pixels(), SIZE, SIZE);
-  worker.postMessage({ type: "run", id: state.runId, prompt: text + suffix, sketch, keep: +$("freedom").value, seed: state.seed }, [sketch.buffer]);
+  worker.postMessage({ type: "run", id: state.runId, subject: text, suffix, sketch, keep: +$("freedom").value, seed: state.seed }, [sketch.buffer]);
 }
 $("b-gen").onclick = () => generate(false);
 $("b-again").onclick = () => generate(true);
