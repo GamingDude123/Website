@@ -87,7 +87,9 @@ worker.onmessage = (e) => {
     state.hasResult = true;
     $("busy").hidden = true;
     document.body.dataset.runs = String((+document.body.dataset.runs || 0) + 1);
-    say(`Done in ${(m.ms / 1000).toFixed(1)} seconds.`);
+    // measured: with no text the AI guesses the subject from the lines and often guesses wrong (a face became a jar); two words fix it
+    const tip = $("prompt").value.trim() ? "" : " It can't tell what you drew. Type a few words (like \"smiling face\") and press Enter for a much better picture.";
+    say(`Done in ${(m.ms / 1000).toFixed(1)} seconds.${tip}`);
     refreshButtons();
     if (liveDirty) live();   // the drawing moved on while this one was being made
   } else if (m.type === "error") {

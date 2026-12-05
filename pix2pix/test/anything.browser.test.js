@@ -102,6 +102,7 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   await page.click("#b-gen");
   await waitRuns(page, 1);
   const noText = (await sent(page)).filter((m) => m.type === "run")[0];
+  check("with no text typed, the status tells you typing helps", /Type a few words/.test(await page.textContent("#status")));
   check("no prompt -> still makes a picture, with a plain default subject", /^a picture, /.test(noText.prompt), noText.prompt);
 
   // draw a red line
@@ -123,6 +124,7 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   check("sketch goes out as 3 x 512 x 512 floats", run.sketchLen === 3 * 512 * 512);
   check("default freedom is 3 steps", run.keep === 3);
   check("the result is drawn on the right", (await stats(page, "result")).nonWhite > 1000);
+  check("once you have typed something, the tip goes away", !/Type a few words/.test(await page.textContent("#status")));
   check("status reports the time", /1\.2 seconds/.test(await page.textContent("#status")));
   check("Save and Try again are enabled after a result", (await page.isEnabled("#b-save")) && (await page.isEnabled("#b-again")));
 
