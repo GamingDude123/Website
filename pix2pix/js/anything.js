@@ -80,7 +80,7 @@ worker.onmessage = (e) => {
     $("loadBox").hidden = true;
     document.body.dataset.state = "ready";
     setReady(true);
-    say(m.f16 ? "Ready. Draw something, say what it is, then press Make it." : "Ready, but your graphics card doesn't support 16-bit math, so it may be slow or run out of memory. Draw something, say what it is, then press Make it.");
+    say(m.f16 ? "Ready. Draw something and press Make it." : "Ready, but your graphics card doesn't support 16-bit math, so it may be slow or run out of memory. Draw something and press Make it.");
   } else if (m.type === "step") {
     if (m.id === state.runId) $("busy").textContent = `step ${m.k} of ${m.n}`;
   } else if (m.type === "result") {
@@ -126,8 +126,7 @@ $("b-load").onclick = () => {
 /* ---------- generating ---------- */
 function generate(newSeed) {
   if (!state.ready || state.busy) return;
-  const text = $("prompt").value.trim();
-  if (!text) { say("Type what you drew first (for example: a cat wearing a space helmet).", true); $("prompt").focus(); return; }
+  const text = $("prompt").value.trim() || "a picture";   // typing is optional: with nothing typed it goes by the drawing alone
   if (newSeed) state.seed = (Math.random() * 2 ** 32) >>> 0;
   const suffix = STYLES.find((s) => s[0] === $("style").value)[1];
   state.busy = true;

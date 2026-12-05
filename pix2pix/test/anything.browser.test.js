@@ -96,9 +96,11 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   check("the load box goes away when ready", !(await page.isVisible("#loadBox")));
   check("Make it is enabled once ready", await page.isEnabled("#b-gen"));
 
-  // an empty prompt is refused politely
+  // typing is optional: with nothing typed it still makes a picture, from the drawing and style alone
   await page.click("#b-gen");
-  check("no prompt -> asks for one, sends nothing", /Type what you drew/.test(await page.textContent("#status")) && (await sent(page)).filter((m) => m.type === "run").length === 0);
+  await waitRuns(page, 1);
+  const noText = (await sent(page)).filter((m) => m.type === "run")[0];
+  check("no prompt -> still makes a picture, with a plain default subject", /^a picture, /.test(noText.prompt), noText.prompt);
 
   // draw a red line
   const box = await page.locator("#sketch").boundingBox();
@@ -113,7 +115,7 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   // generate
   await page.fill("#prompt", "a red snake");
   await page.click("#b-gen");
-  await waitRuns(page, 1);
+  await waitRuns(page, 2);
   let run = (await sent(page)).filter((m) => m.type === "run").pop();
   check("the prompt goes out with the style added", run.prompt === "a red snake, cartoon, flat colors, bold outline", run.prompt);
   check("sketch goes out as 3 x 512 x 512 floats", run.sketchLen === 3 * 512 * 512);
@@ -125,7 +127,7 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   // try again: new seed, same prompt
   const seed1 = run.seed;
   await page.click("#b-again");
-  await waitRuns(page, 2);
+  await waitRuns(page, 3);
   run = (await sent(page)).filter((m) => m.type === "run").pop();
   check("Try again uses a different seed", run.seed !== seed1);
 
@@ -133,7 +135,7 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   await page.selectOption("#style", "Pixel art");
   await page.selectOption("#freedom", "2");
   await page.click("#b-gen");
-  await waitRuns(page, 3);
+  await waitRuns(page, 4);
   run = (await sent(page)).filter((m) => m.type === "run").pop();
   check("changing style changes the prompt suffix", /^a red snake, pixel art/.test(run.prompt), run.prompt);
   check("'stay close' sends 2 steps", run.keep === 2);
@@ -141,8 +143,8 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
 
   // pressing Enter in the prompt box also generates
   await page.focus("#prompt"); await page.keyboard.press("Enter");
-  await waitRuns(page, 4);
-  check("Enter in the prompt box makes a picture", (await runs(page)) === 4);
+  await waitRuns(page, 5);
+  check("Enter in the prompt box makes a picture", (await runs(page)) === 5);
 
   // tools
   await page.click("#t-eraser");
@@ -158,7 +160,7 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   // blank page is allowed (acts as text-to-image)
   await page.click("#b-clear");
   const before = (await sent(page)).filter((m) => m.type === "run").length;
-  await page.click("#b-gen"); await waitRuns(page, 5);
+  await page.click("#b-gen"); await waitRuns(page, 6);
   const blankRun = (await sent(page)).filter((m) => m.type === "run").pop();
   check("a blank page still works, sent as plain white", (await sent(page)).filter((m) => m.type === "run").length === before + 1 && blankRun.sketchHead.every((v) => Math.abs(v - 1) < 1e-6));
 
