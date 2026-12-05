@@ -93,6 +93,7 @@ function spyOnWorker() {
   log("loaded; status:", await page.textContent("#status"));
   if (state !== "ready") { await browser.close(); server.close(); process.exit(1); }
 
+  await page.uncheck("#auto");   // live mode off: this test makes exactly one picture
   // draw something small and run it
   const box = await page.locator("#sketch").boundingBox();
   const at = (fx, fy) => [box.x + box.width * fx, box.y + box.height * fy];

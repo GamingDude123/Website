@@ -1,12 +1,13 @@
 /* A small drawing surface: pen with colour, eraser, undo/redo, load a picture onto it. */
 
 export class Sketchpad {
-  constructor(canvas, { size = 512, onChange = () => {}, onStrokeEnd = () => {} } = {}) {
+  constructor(canvas, { size = 512, onChange = () => {}, onStrokeEnd = () => {}, onDraw = () => {} } = {}) {
     this.canvas = canvas;
     this.size = size;
     this.ctx = canvas.getContext("2d", { willReadFrequently: true });
     this.onChange = onChange;
     this.onStrokeEnd = onStrokeEnd;
+    this.onDraw = onDraw;   // called while the pen is moving
     this.tool = "pen";
     this.color = "#000000";
     this.brush = 8;
@@ -50,6 +51,7 @@ export class Sketchpad {
     this.drawing = true;
     this.last = this.pos(e);
     this.stroke(this.last, this.last);
+    this.onDraw();
   }
   move(e) {
     if (!this.drawing) return;
@@ -59,6 +61,7 @@ export class Sketchpad {
       this.stroke(this.last, p);
       this.last = p;
     }
+    this.onDraw();
   }
   up() {
     if (!this.drawing) return;

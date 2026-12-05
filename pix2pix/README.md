@@ -2,7 +2,7 @@
 
 Two ways to turn a drawing into a picture, both running in the visitor's browser with nothing uploaded.
 
-- **Draw anything (AI)**, `anything.html`. Draw roughly, pick a style. Optionally type what it is, which helps a lot. A real image AI
+- **Draw anything (AI)**, `anything.html`. Draw roughly, pick a style. Optionally type what it is, which helps a lot. It is live: the picture updates as you draw, as fast as your graphics card can make them (untick "Live" to press Make it yourself). Cmd/Ctrl+Z undoes, Cmd/Ctrl+Shift+Z redoes. A real image AI
   (Stable Diffusion's SD-Turbo) makes the picture on the visitor's graphics card.
 - **Small model**, `index.html`. A small pix2pix-style network you train yourself. It can only draw the one kind of
   thing it was trained on (cats, shoes, ...). There is no trained one yet, only a placeholder.

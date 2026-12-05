@@ -34,7 +34,7 @@ function showNoGpu(code) {
   $("loadBox").hidden = true;
 }
 
-const state = { ready: false, busy: false, seed: (Math.random() * 2 ** 32) >>> 0, runId: 0, autoTimer: null, got: {} };
+const state = { ready: false, busy: false, seed: (Math.random() * 2 ** 32) >>> 0, runId: 0, got: {} };
 const say = (t, err) => { $("status").textContent = t; $("status").classList.toggle("text-danger", !!err); $("status").classList.toggle("text-muted", !err); };
 const result = $("result"), rctx = result.getContext("2d");
 result.width = result.height = SIZE;
@@ -43,11 +43,8 @@ rctx.fillStyle = "#fff"; rctx.fillRect(0, 0, SIZE, SIZE);
 const pad = new Sketchpad($("sketch"), {
   size: SIZE,
   onChange: () => { $("b-undo").disabled = !pad.undoStack.length; $("b-redo").disabled = !pad.redoStack.length; },
-  onStrokeEnd: () => {
-    if (!$("auto").checked || !state.ready) return;
-    clearTimeout(state.autoTimer);
-    state.autoTimer = setTimeout(() => generate(false), 700);   // wait for a pause in drawing
-  },
+  onDraw: () => live(),       // while the pen moves
+  onStrokeEnd: () => live(),  // and once more when it lifts, so the last bit is in
 });
 pad.onChange();
 
@@ -92,7 +89,9 @@ worker.onmessage = (e) => {
     document.body.dataset.runs = String((+document.body.dataset.runs || 0) + 1);
     say(`Done in ${(m.ms / 1000).toFixed(1)} seconds.`);
     refreshButtons();
+    if (liveDirty) live();   // the drawing moved on while this one was being made
   } else if (m.type === "error") {
+    liveDirty = false;   // never retry in a loop after a failure
     state.busy = false;
     $("busy").hidden = true;
     if (m.code in NOGPU_TEXT) { document.body.dataset.state = "error"; showNoGpu(m.code); say(NOGPU_TEXT[m.code], true); }
@@ -124,11 +123,20 @@ $("b-load").onclick = () => {
 };
 
 /* ---------- generating ---------- */
+// Live: the picture follows the drawing. One picture is made at a time; when it is done, if the drawing has changed
+// meanwhile, the next one starts straight away from the latest drawing. So it updates as fast as the graphics card allows.
+let liveDirty = false;
+function live() {
+  if (!$("auto").checked || !state.ready) return;
+  liveDirty = true;
+  if (!state.busy) generate(false);
+}
 function generate(newSeed) {
   if (!state.ready || state.busy) return;
   const text = $("prompt").value.trim() || "a picture";   // typing is optional: with nothing typed it goes by the drawing alone
   if (newSeed) state.seed = (Math.random() * 2 ** 32) >>> 0;
   const suffix = STYLES.find((s) => s[0] === $("style").value)[1];
+  liveDirty = false;
   state.busy = true;
   state.runId++;
   $("busy").hidden = false;
@@ -162,17 +170,28 @@ function setTool(t) {
 }
 $("t-pen").onclick = () => setTool("pen");
 $("t-eraser").onclick = () => setTool("eraser");
-$("b-undo").onclick = () => pad.undo();
-$("b-redo").onclick = () => pad.redo();
-$("b-clear").onclick = () => pad.clear();
+$("b-undo").onclick = () => { pad.undo(); live(); };
+$("b-redo").onclick = () => { pad.redo(); live(); };
+$("b-clear").onclick = () => { pad.clear(); live(); };
+$("style").onchange = $("freedom").onchange = $("prompt").onchange = () => { if (state.hasResult) live(); };
+$("auto").onchange = () => { if ($("auto").checked && state.hasResult) live(); };
 $("color").oninput = (e) => { pad.color = e.target.value; setTool("pen"); };
 $("size").oninput = (e) => { pad.brush = +e.target.value; $("sizeOut").textContent = e.target.value; };
 $("photo").onchange = async (e) => {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
-  try { pad.loadImage(await createImageBitmap(file)); say("Picture loaded. You can draw on top of it."); }
+  try { pad.loadImage(await createImageBitmap(file)); say("Picture loaded. You can draw on top of it."); live(); }
   catch (err) { say("Could not read that image: " + err.message, true); }
   e.target.value = "";
 };
+
+// Cmd/Ctrl+Z undoes, Cmd/Ctrl+Shift+Z (or Ctrl+Y) redoes. Left alone while typing in the text box.
+window.addEventListener("keydown", (ev) => {
+  if (/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName) && ev.target.type !== "range" && ev.target.type !== "checkbox") return;
+  if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+  const k = ev.key.toLowerCase();
+  if (k === "z") { ev.preventDefault(); (ev.shiftKey ? $("b-redo") : $("b-undo")).click(); }
+  else if (k === "y") { ev.preventDefault(); $("b-redo").click(); }
+});
 
 boot();

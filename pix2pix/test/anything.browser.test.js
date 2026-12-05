@@ -95,6 +95,8 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   check("loading asks the worker for the model folder", !!load && /huggingface\.co\/.+\/resolve\/main\/$/.test(load.base), load && load.base);
   check("the load box goes away when ready", !(await page.isVisible("#loadBox")));
   check("Make it is enabled once ready", await page.isEnabled("#b-gen"));
+  check("Live is on by default", await page.isChecked("#auto"));
+  await page.uncheck("#auto");   // the steps below count pictures one by one; live has its own tests further down
 
   // typing is optional: with nothing typed it still makes a picture, from the drawing and style alone
   await page.click("#b-gen");
@@ -155,7 +157,17 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   await page.click("#b-redo");
   await page.click("#b-clear");
   check("clear empties the page", (await stats(page, "sketch")).nonWhite === 0);
-  await page.click("#b-undo");
+  // keyboard: Cmd/Ctrl+Z undoes, Cmd/Ctrl+Shift+Z redoes
+  await page.keyboard.press("Control+z");   // undoes the clear (the line was already erased by then)
+  await page.keyboard.press("Control+z");   // undoes the eraser
+  check("Ctrl+Z undoes", (await stats(page, "sketch")).red > s1.red / 2);
+  await page.keyboard.press("Control+Shift+z");
+  check("Ctrl+Shift+Z redoes", (await stats(page, "sketch")).red < s1.red / 4);
+  await page.keyboard.press("Control+z");
+  await page.click("#prompt");
+  await page.keyboard.type("x");
+  await page.keyboard.press("Control+z");
+  check("Ctrl+Z inside the text box leaves the drawing alone", (await stats(page, "sketch")).red > s1.red / 2);
 
   // blank page is allowed (acts as text-to-image)
   await page.click("#b-clear");
@@ -164,14 +176,36 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
   const blankRun = (await sent(page)).filter((m) => m.type === "run").pop();
   check("a blank page still works, sent as plain white", (await sent(page)).filter((m) => m.type === "run").length === before + 1 && blankRun.sketchHead.every((v) => Math.abs(v - 1) < 1e-6));
 
-  // auto mode
+  // live: the picture follows the pen, during the stroke
+  await page.click("#t-pen");
   await page.check("#auto");
   const n0 = await runs(page);
-  await page.mouse.move(...at(0.3, 0.3)); await page.mouse.down(); await page.mouse.move(...at(0.5, 0.35)); await page.mouse.up();
-  check("auto: nothing happens immediately after the stroke", (await runs(page)) === n0);
+  await page.mouse.move(...at(0.3, 0.3)); await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(...at(0.3 + 0.03 * i, 0.3 + 0.02 * i));
   await waitRuns(page, n0 + 1);
-  check("auto: it makes a picture after a pause", (await runs(page)) === n0 + 1);
+  check("live: a picture appears while the pen is still down", (await runs(page)) >= n0 + 1);
+  for (let i = 9; i <= 16; i++) await page.mouse.move(...at(0.3 + 0.03 * i, 0.3 + 0.02 * i));
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  const counts = await page.evaluate(() => {
+    const px = (id) => { const c = document.getElementById(id); return c.getContext("2d").getImageData(0, 0, c.width, c.height).data; };
+    const a = px("sketch"), b = px("result");
+    let ink = 0, lit = 0;
+    for (let i = 0; i < a.length; i += 4) { if (a[i] !== 255 || a[i + 1] !== 255 || a[i + 2] !== 255) ink++; if (b[i] !== 0 || b[i + 1] !== 0 || b[i + 2] !== 0) lit++; }
+    return { ink, lit };
+  });
+  check("live: once the pen lifts, the picture shows the whole drawing", counts.ink > 100 && counts.ink === counts.lit, JSON.stringify(counts));
+  const n1 = await runs(page);
+  await page.waitForTimeout(400);
+  check("live: it settles, no endless re-making", (await runs(page)) === n1);
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(400);
+  check("live: undo updates the picture too", (await runs(page)) > n1);
   await page.uncheck("#auto");
+  const n2 = await runs(page);
+  await page.mouse.move(...at(0.6, 0.7)); await page.mouse.down(); await page.mouse.move(...at(0.7, 0.75)); await page.mouse.up();
+  await page.waitForTimeout(400);
+  check("live off: drawing does not make pictures", (await runs(page)) === n2);
 
   // photo
   const png = await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 300; c.height = 200; const x = c.getContext("2d"); x.fillStyle = "#2060c0"; x.fillRect(0, 0, 300, 200); return c.toDataURL("image/png").split(",")[1]; });
