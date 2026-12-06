@@ -41,13 +41,21 @@ The drawing namer (when you type nothing):
 - How: CLIP ViT-B/32 (89 MB, 8-bit, runs on the processor so the graphics card stays free, about 0.2 s per drawing)
   turns the drawing into 512 numbers, and a small classifier (`sd/namer.json`, 0.5 MB) maps them to one of 345 doodle
   classes (cat, house, tree, face, ...). `js/namer.mjs` has the code, `tools/train_namer.py` retrains the classifier.
-- How good: on 1,500 Quick, Draw! doodles it never saw, the right name comes first 52% of the time and in the top three
-  72% of the time (people themselves get about 60-70% on these). It only names a drawing when it is at least 25% sure,
-  and those names were right about two times in three. Below that, or on a blank page, the picture AI guesses as before.
-  The numbers come from rendered doodles, not from drawings made on this page, so expect it to vary.
+- How good, measured on 1,500 Quick, Draw! doodles it never saw: the right name comes first 52.6% of the time, in the top
+  three 71.9%, in the top five 78.2%. Nothing gets near 95% overall: more training data barely moves it (20 to 40
+  doodles per class gave +4.5 points, 47% to 51.5%), and many Quick, Draw! doodles are scribbles nobody could name.
+  So the page is honest about how sure it is:
+
+  | how sure | how often | right when it says it |
+  |---|---|---|
+  | 80% or more: "It looks like ..." | 11% of doodles | 95.6% |
+  | 25% to 80%: "Maybe ...?" (used as the subject) | 51% | about 64% |
+  | under 25%: "Not sure what this is" (plain subject) | 38% | - |
+
+  Below 80% it shows its top three names as buttons; one tap uses that name. The numbers come from rendered doodles, not
+  from drawings made on this page, so expect it to vary. `SURE_PROB` and `MIN_PROB` in `js/namer.mjs` are the two cut-offs.
 - It only knows those 345 things. Anything else gets the nearest one or no name; type a few words for those.
-- The page says what it guessed ("It looks like a smiley face. Wrong? Type a few words and press Enter.").
-  `?clipUrl=none` leaves it out, `?clipUrl=https://.../vision_model_quantized.onnx` serves the model yourself.
+- `?clipUrl=none` leaves it out, `?clipUrl=https://.../vision_model_quantized.onnx` serves the model yourself.
 - Credits: Quick, Draw! data by Google, CC BY 4.0. CLIP by OpenAI, MIT. ONNX export by Xenova.
 
 Files:

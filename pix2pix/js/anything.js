@@ -83,7 +83,7 @@ worker.onmessage = (e) => {
     const noNamer = USE_CLIP && !m.namer ? " The part that names your drawing didn't load, so type what it is for the best pictures." : "";
     say((m.f16 ? "Ready. Draw something and press Make it." : "Ready, but your graphics card doesn't support 16-bit math, so it may be slow or run out of memory. Draw something and press Make it.") + noNamer);
   } else if (m.type === "named") {
-    if (m.id === state.runId) $("busy").textContent = `looks like ${m.guess.phrase}...`;
+    if (m.id === state.runId && m.guess.used) $("busy").textContent = `looks like ${m.guess.phrase}...`;
   } else if (m.type === "step") {
     if (m.id === state.runId) $("busy").textContent = `step ${m.k} of ${m.n}`;
   } else if (m.type === "result") {
@@ -94,9 +94,16 @@ worker.onmessage = (e) => {
     $("busy").hidden = true;
     document.body.dataset.runs = String((+document.body.dataset.runs || 0) + 1);
     // with no text the picture AI guesses the subject from the lines and often guesses wrong (a face became a jar), so a separate AI names the drawing
-    const tip = $("prompt").value.trim() ? "" : m.guess
-      ? ` It looks like ${m.guess.phrase}. Wrong? Type a few words and press Enter.`
-      : " It can't tell what you drew. Type a few words (like \"smiling face\") and press Enter for a much better picture.";
+    // It only says "It looks like" when it is sure (95.6% right on test doodles); otherwise it asks, and offers its top three as buttons.
+    const typed = $("prompt").value.trim(), g = m.guess;
+    let tip = "";
+    if (!typed) {
+      tip = !g ? " It can't tell what you drew. Type a few words (like \"smiling face\") and press Enter for a much better picture."
+        : g.sure ? ` It looks like ${g.phrase}. Wrong? Pick another or type a few words.`
+        : g.used ? ` Maybe ${g.phrase}? Pick the right one below, or type a few words.`
+        : " Not sure what this is. Pick one below, or type a few words.";
+    }
+    showChips(!typed && g ? g.top : null);
     say(`Done in ${(m.ms / 1000).toFixed(1)} seconds.${tip}`);
     refreshButtons();
     if (liveDirty) live();   // the drawing moved on while this one was being made
@@ -131,6 +138,27 @@ $("b-load").onclick = () => {
   say("Loading the AI. Keep this tab open.");
   worker.postMessage({ type: "load", base: BASE, namerUrl: USE_CLIP ? CLIP_URL : null, debug: PARAMS.has("debug"), force: FORCE });
 };
+
+/* ---------- name suggestions ---------- */
+function showChips(top) {
+  const box = $("chips");
+  box.textContent = "";
+  box.hidden = !top;
+  for (const t of top || []) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "btn btn-sm btn-outline-secondary mr-1"; b.dataset.phrase = t.phrase;
+    b.textContent = t.name.replace(/^The /, "the ");
+    box.append(b);
+  }
+}
+$("chips").onclick = (e) => {
+  const b = e.target.closest("button[data-phrase]");
+  if (!b) return;
+  $("prompt").value = b.dataset.phrase;   // the same as typing it
+  showChips(null);
+  if ($("auto").checked) live(); else generate(false);
+};
+$("prompt").addEventListener("input", () => showChips(null));
 
 /* ---------- generating ---------- */
 // Live: the picture follows the drawing. One picture is made at a time; when it is done, if the drawing has changed

@@ -7,7 +7,7 @@
  *   -> { type: "run", id, subject, suffix, sketch: Float32Array(3*512*512), keep, seed }
  *                                                           subject = what the person typed ("" = work it out from the drawing); suffix = the style words
  *   <- { type: "named", id, guess }                        (only when nothing was typed and the drawing was named)
- *   <- { type: "step", id, k, n }  ...  { type: "result", id, rgba: Uint8ClampedArray, ms, guess: { name, phrase, p } | null }
+ *   <- { type: "step", id, k, n }  ...  { type: "result", id, rgba: Uint8ClampedArray, ms, guess: { name, phrase, p, top, used, sure } | null }
  */
 import * as ort from "../vendor/ort/ort.all.min.mjs";
 import { ClipTokenizer } from "./clip.mjs";
@@ -114,8 +114,8 @@ async function run(m) {
   const t0 = performance.now();
   // nothing typed: name the drawing; if that is not possible or not certain, a plain "a picture"
   const guess = m.subject ? null : namer ? await namer.guess(m.sketch) : null;
-  if (guess) post({ type: "named", id: m.id, guess: { name: guess.name, phrase: guess.phrase, p: guess.p } });   // show it while the picture is being made
-  const prompt = (m.subject || (guess && guess.phrase) || "a picture") + m.suffix;
+  if (guess) post({ type: "named", id: m.id, guess });   // show it while the picture is being made
+  const prompt = (m.subject || (guess && guess.used && guess.phrase) || "a picture") + m.suffix;
   let emb = embCache.get(prompt);
   if (!emb) {
     emb = await encodePrompt(ort, sessions.textEncoder, tokenizer.encode(prompt));
@@ -130,7 +130,7 @@ async function run(m) {
   let flat = true;
   for (let i = 1; i < c.length; i++) if (c[i] !== c[0]) { flat = false; break; }
   if (flat) throw Object.assign(new Error("The AI returned a blank picture. This graphics card probably can't run it properly."), { code: "blank" });
-  post({ type: "result", id: m.id, rgba: res.rgba, ms: performance.now() - t0, guess: guess && { name: guess.name, phrase: guess.phrase, p: guess.p } }, [res.rgba.buffer]);
+  post({ type: "result", id: m.id, rgba: res.rgba, ms: performance.now() - t0, guess }, [res.rgba.buffer]);
 }
 
 self.onmessage = async (e) => {

@@ -3,14 +3,16 @@
  * Two parts: CLIP (a small image model, ViT-B/32, 89 MB) turns the drawing into 512 numbers, and a tiny trained head
  * (sd/namer.json, 345 doodle classes from Google's Quick, Draw! data) turns those into a name. On doodles it never saw,
  * the head is right first time about 52% of the time and has the right answer in its top 3 about 72% of the time.
- * It only speaks up when it is fairly sure (MIN_PROB); otherwise the picture AI is left to guess, as before.
+ * Its best guess is used as the picture's subject once it is 25% sure (MIN_PROB) and called certain at 80% (SURE_PROB, 95.6% right on
+ * held-out doodles). Below that it still offers its top three as suggestions, and the picture AI is left to guess, as before.
  *
  * Plain functions with no browser needed (the model session is passed in), so node can test them.
  */
 import { halfToFloat } from "./fp16.mjs";
 
 export const CANVAS = 512, CLIP = 224;
-export const MIN_PROB = 0.25;   // on held-out doodles, names given at this confidence or better were right about 2 times in 3
+export const MIN_PROB = 0.25;   // the best guess is used as the picture's subject from here up (right about 2 times in 3 on held-out doodles)
+export const SURE_PROB = 0.8;   // and stated as fact from here up: right 95.6% of the time on held-out doodles, though only reached on about 1 in 9
 const MEAN = [0.48145466, 0.4578275, 0.40821073];
 const STD = [0.26862954, 0.26130258, 0.27577711];
 
@@ -101,7 +103,9 @@ export function phrase(name) {
   return (/^[aeiou]/i.test(name) ? "an " : "a ") + name;
 }
 
-/** The model session plus the head. guess(sketch) -> { name, phrase, p, top } or null (blank page, or not sure enough). */
+/** The model session plus the head.
+ *  guess(sketch) -> null for a blank page, else { name, phrase, p, top: [{ name, phrase, p } x3], used, sure }
+ *  used = sure enough to be the picture's subject, sure = sure enough to call it certain. */
 export class Namer {
   constructor(ort, session, head) { this.ort = ort; this.session = session; this.head = head; }
   async embed(chw) {
@@ -114,8 +118,7 @@ export class Namer {
   async guess(chw) {
     const e = await this.embed(chw);
     if (!e) return null;
-    const top = classify(this.head, e).slice(0, 3);
-    if (top[0].p < MIN_PROB) return null;
-    return { name: top[0].name, phrase: phrase(top[0].name), p: top[0].p, top };
+    const top = classify(this.head, e).slice(0, 3).map((t) => ({ name: t.name, phrase: phrase(t.name), p: t.p }));
+    return { ...top[0], top, used: top[0].p >= MIN_PROB, sure: top[0].p >= SURE_PROB };
   }
 }

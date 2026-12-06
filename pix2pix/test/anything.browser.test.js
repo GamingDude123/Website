@@ -53,7 +53,7 @@ function installFakeWorker(failLoadWith) {
           px[i * 4 + 3] = 255;
         }
         // like the real worker: with nothing typed, the drawing gets named (when a guess is set up for the test)
-        this.emit({ type: "result", id: m.id, rgba: px, ms: 1234, guess: !m.subject && window.__guess ? { name: "smiley face", phrase: "a smiley face", p: 0.4 } : null });
+        this.emit({ type: "result", id: m.id, rgba: px, ms: 1234, guess: !m.subject && window.__guess ? window.__guess : null });
       }
     }
   };
@@ -285,18 +285,40 @@ const waitRuns = (page, n) => page.waitForFunction((n) => (+document.body.datase
 
   // the drawing namer: what the person sees
   const stroke = async (pg) => { const bx = await pg.locator("#sketch").boundingBox(); await pg.mouse.move(bx.x + 100, bx.y + 100); await pg.mouse.down(); await pg.mouse.move(bx.x + 300, bx.y + 160); await pg.mouse.up(); };
-  const page7 = await ctx.newPage();
-  await page7.addInitScript(() => { window.__guess = true; });
-  await page7.addInitScript(installFakeWorker);
-  await page7.goto(`http://localhost:${PORT}/pix2pix/anything.html`);
-  await page7.click("#b-load"); await page7.waitForFunction(() => document.body.dataset.state === "ready");
-  await stroke(page7);
-  await page7.waitForFunction(() => /Done in/.test(document.getElementById("status").textContent));
-  check("nothing typed + a guess -> says what it looks like", /It looks like a smiley face\. Wrong\? Type a few words/.test(await page7.textContent("#status")), (await page7.textContent("#status")).trim());
-  await page7.fill("#prompt", "a happy sun"); await page7.keyboard.press("Enter");
-  await page7.waitForFunction(() => !/It looks like/.test(document.getElementById("status").textContent) && /Done in/.test(document.getElementById("status").textContent));
+  const top3 = [{ name: "smiley face", phrase: "a smiley face" }, { name: "face", phrase: "a cartoon face" }, { name: "backpack", phrase: "a backpack" }];
+  const guessOf = (p0) => ({ name: "smiley face", phrase: "a smiley face", p: p0, used: p0 >= 0.25, sure: p0 >= 0.8, top: top3.map((t, i) => ({ ...t, p: i ? 0.05 : p0 })) });
+  async function namerPage(g) {
+    const pg = await ctx.newPage();
+    await pg.addInitScript((g) => { window.__guess = g; }, g);
+    await pg.addInitScript(installFakeWorker);
+    await pg.goto(`http://localhost:${PORT}/pix2pix/anything.html`);
+    await pg.click("#b-load");
+    await pg.waitForFunction(() => document.body.dataset.state === "ready");
+    await stroke(pg);
+    await pg.waitForFunction(() => /Done in/.test(document.getElementById("status").textContent));
+    return pg;
+  }
+  const page7 = await namerPage(guessOf(0.9));
+  const st7 = (await page7.textContent("#status")).trim();
+  check("sure (80% or more) -> 'It looks like'", /It looks like a smiley face\./.test(st7), st7);
+  check("the top three are offered as buttons", JSON.stringify(await page7.$$eval("#chips button", (bs) => bs.map((b) => b.textContent))) === '["smiley face","face","backpack"]');
+  await page7.locator("#chips button").nth(1).click();
+  await page7.waitForTimeout(400);
   const run7 = (await sent(page7)).filter((m) => m.type === "run").pop();
-  check("typed text wins over the guess", run7.subject === "a happy sun" && /^a happy sun, /.test(run7.prompt), run7.prompt);
+  check("tapping a name fills the box and makes the picture from it", (await page7.inputValue("#prompt")) === "a cartoon face" && run7.subject === "a cartoon face", run7.prompt);
+  check("the buttons go away once you have chosen", !(await page7.isVisible("#chips")));
+  await page7.fill("#prompt", "a happy sun");
+  await page7.keyboard.press("Enter");
+  await page7.waitForTimeout(400);
+  const run7b = (await sent(page7)).filter((m) => m.type === "run").pop();
+  check("typed text wins over the guess", run7b.subject === "a happy sun" && /^a happy sun, /.test(run7b.prompt), run7b.prompt);
+  const pageT = await namerPage(guessOf(0.4));
+  check("fairly sure (25 to 80%) -> 'Maybe ...?' and buttons", /Maybe a smiley face\?/.test(await pageT.textContent("#status")) && (await pageT.$$("#chips button")).length === 3, (await pageT.textContent("#status")).trim());
+  const pageU = await namerPage(guessOf(0.1));
+  const runU = (await sent(pageU)).filter((m) => m.type === "run").pop();
+  check("unsure (under 25%) -> says so, offers buttons, plain subject", /Not sure what this is/.test(await pageU.textContent("#status")) && (await pageU.$$("#chips button")).length === 3 && runU.subject === "", (await pageU.textContent("#status")).trim());
+  await pageU.fill("#prompt", "x");
+  check("typing hides the buttons", !(await pageU.isVisible("#chips")));
 
   const page8 = await ctx.newPage();
   await page8.addInitScript(installFakeWorker);
